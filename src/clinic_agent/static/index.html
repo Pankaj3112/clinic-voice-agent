@@ -1,1 +1,197 @@
-<!doctype html><title>placeholder</title>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clinic Voice Receptionist</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #fff; --ink: #1b1f24; --muted: #667085; --line: #e4e7ec;
+  --free: #ecfdf3; --free-ink: #067647; --busy: #f2f4f7; --busy-ink: #475467;
+  --new: #fff4e5; --new-ink: #b54708; --accent: #2a5bd7; --bad: #b42318; --ok: #067647;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1115; --panel: #171a21; --ink: #e6e8ec; --muted: #98a2b3; --line: #2a2f3a;
+    --free: #0d2a1c; --free-ink: #6ce9a6; --busy: #20242d; --busy-ink: #98a2b3;
+    --new: #3a2410; --new-ink: #fdb022; --accent: #7aa2ff; --bad: #f97066; --ok: #6ce9a6; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+header { padding: 14px 20px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 16px; margin: 0; }
+header .sub { color: var(--muted); font-size: 13px; }
+main { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(420px, 1.6fr); gap: 16px; padding: 16px; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.state { font-size: 12px; color: var(--muted); }
+#msgs { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; }
+.msg { padding: 8px 10px; border-radius: 8px; max-width: 92%; }
+.msg.agent { background: var(--busy); align-self: flex-start; }
+.msg.user { background: var(--free); align-self: flex-end; }
+.msg .who { font-size: 11px; color: var(--muted); }
+.cal { display: grid; gap: 8px; }
+.cal .col h3 { font-size: 13px; margin: 0 0 6px; }
+.slot { font-size: 12px; padding: 3px 6px; border-radius: 5px; margin-bottom: 3px; display: flex; justify-content: space-between; gap: 6px; transition: background .4s; }
+.slot.free { background: var(--free); color: var(--free-ink); }
+.slot.busy { background: var(--busy); color: var(--busy-ink); }
+.slot.mine { background: var(--new); color: var(--new-ink); font-weight: 600; }
+#log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow: auto; }
+#log li { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
+#log .tool { font-family: ui-monospace, Menlo, monospace; font-weight: 600; }
+#log .st { float: right; font-family: ui-monospace, monospace; }
+#log .st.good { color: var(--ok); } #log .st.bad { color: var(--bad); }
+#log .args, #log .res { color: var(--muted); font-family: ui-monospace, monospace; word-break: break-word; }
+.right { display: flex; flex-direction: column; gap: 16px; }
+.muted { color: var(--muted); }
+#tasks li { font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Lakeside Family Clinic · voice receptionist</h1>
+    <div class="sub">Fake patients on a local FHIR server. Every tool call, and what it did in the EHR, shows up live.</div>
+  </div>
+</header>
+<main>
+  <section class="card">
+    <h2>Call</h2>
+    <div class="row">
+      <button class="primary" id="startBtn">Start call</button>
+      <button id="endBtn" hidden>End call</button>
+      <span class="state" id="state">idle</span>
+    </div>
+    <p class="muted" style="font-size:12px">Try: "Hi, I'm Priya Shah, born April 12th 1985. Can I move my appointment?"</p>
+    <div id="msgs"></div>
+  </section>
+  <section class="right">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 id="dayLabel">Calendar</h2>
+        <div class="row"><button id="prev">‹</button><button id="next">›</button></div>
+      </div>
+      <div class="cal" id="cal"></div>
+    </div>
+    <div class="card">
+      <h2>Tool log <span class="muted" id="callId"></span></h2>
+      <ul id="log"></ul>
+    </div>
+    <div class="card">
+      <h2>Front-desk tasks (handoffs)</h2>
+      <ul id="tasks" class="muted"></ul>
+    </div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.23.0/dist/livekit-client.umd.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+let callId = params.get('call') || null;
+let day = params.get('day') || null;
+let room = null;
+
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function shiftDay(cur, n) {
+  const d = new Date(cur + 'T12:00:00'); d.setDate(d.getDate() + n);
+  while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + (n >= 0 ? 1 : -1));
+  return d.toISOString().slice(0, 10);
+}
+
+let lastDay = null;
+$('prev').onclick = () => { day = shiftDay(lastDay, -1); refresh(); };
+$('next').onclick = () => { day = shiftDay(lastDay, 1); refresh(); };
+
+function renderCalendar(data) {
+  lastDay = data.day;
+  $('dayLabel').textContent = data.day_label;
+  const cols = Object.entries(data.calendar);
+  $('cal').style.gridTemplateColumns = `repeat(${cols.length}, 1fr)`;
+  $('cal').innerHTML = cols.map(([doc, slots]) => `<div class="col"><h3>${esc(doc)}</h3>${
+    slots.map(s => {
+      const mine = s.mine;
+      const cls = mine ? 'mine' : s.status === 'free' ? 'free' : 'busy';
+      const who = s.appt ? (mine ? 'booked now' : 'booked') : s.status === 'free' ? 'free' : s.status;
+      return `<div class="slot ${cls}"><span>${s.time}</span><span>${who}</span></div>`;
+    }).join('')}</div>`).join('');
+}
+
+const GOOD = new Set(['verified', 'already_verified', 'ok', 'booked', 'cancelled', 'rescheduled', 'transferring', 'callback']);
+function renderLog(data) {
+  $('callId').textContent = data.call_id ? `· ${data.call_id}` : '';
+  $('log').innerHTML = data.log.map(a => {
+    const args = {...a.args}; const conf = args.confirmation; const cls = args.classifier;
+    delete args.confirmation; delete args.classifier;
+    const res = {...a.result}; delete res.message;
+    const st = a.status || '';
+    const yes = cls ? ` · yes-check: <b>${esc(cls.verdict)}</b> (${cls.ms} ms)` : (conf ? ' · yes-check' : '');
+    return `<li><span class="tool">${esc(a.tool)}</span> <span class="st ${GOOD.has(st) ? 'good' : 'bad'}">${esc(st)} · ${a.ms} ms</span>
+      <div class="args">${esc(JSON.stringify(args))}${yes}</div>
+      <div class="res">→ ${esc(JSON.stringify(res)).slice(0, 300)}</div></li>`;
+  }).join('') || '<li class="muted">No tool calls yet.</li>';
+  $('tasks').innerHTML = data.tasks.slice(0, 5).map(t => `<li><b>${esc(t.kind)}</b>: ${esc(t.reason)} — ${esc(t.summary)}</li>`).join('') || '<li>None.</li>';
+}
+
+function renderTranscript(data) {
+  if (room) return;  // live captions come from LiveKit during a call
+  $('msgs').innerHTML = data.transcript.map(m => `<div class="msg ${m.role === 'user' ? 'user' : 'agent'}"><div class="who">${m.role === 'user' ? 'Caller' : 'Receptionist'}</div>${esc(m.text)}</div>`).join('');
+}
+
+async function refresh() {
+  const q = new URLSearchParams();
+  if (callId) q.set('call_id', callId);
+  if (day) q.set('day', day);
+  try {
+    const data = await (await fetch('/api/dashboard?' + q)).json();
+    renderCalendar(data); renderLog(data); renderTranscript(data);
+  } catch (e) { console.warn(e); }
+}
+setInterval(refresh, 1000); refresh();
+
+function upsertMsg(id, who, text) {
+  let el = document.querySelector(`[data-seg="${CSS.escape(id)}"]`);
+  if (!el) {
+    el = document.createElement('div'); el.className = `msg ${who}`; el.dataset.seg = id;
+    $('msgs').appendChild(el);
+  }
+  el.innerHTML = `<div class="who">${who === 'user' ? 'You' : 'Receptionist'}</div>${esc(text)}`;
+  $('msgs').scrollTop = $('msgs').scrollHeight;
+}
+
+$('startBtn').onclick = async () => {
+  const { Room, RoomEvent, Track } = LivekitClient;
+  $('startBtn').disabled = true; $('state').textContent = 'connecting…';
+  try {
+    const mic = await LivekitClient.createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+    const data = await (await fetch('/api/session', { method: 'POST' })).json();
+    callId = data.room; $('msgs').innerHTML = '';
+    const r = new Room(); room = r;
+    r.on(RoomEvent.TrackSubscribed, (t) => { if (t.kind === Track.Kind.Audio) { const a = t.attach(); a.hidden = true; document.body.appendChild(a); } });
+    r.on(RoomEvent.ParticipantAttributesChanged, (_c, p) => { const s = p.attributes?.['lk.agent.state']; if (s) $('state').textContent = s; });
+    r.on(RoomEvent.Disconnected, () => endCall());
+    r.registerTextStreamHandler('lk.transcription', async (reader, info) => {
+      const who = info.identity === r.localParticipant.identity ? 'user' : 'agent';
+      const seg = reader.info.attributes?.['lk.segment_id'] || reader.info.id;
+      let text = ''; for await (const chunk of reader) { text += chunk; upsertMsg(seg, who, text); }
+    });
+    await r.connect(data.url, data.token);
+    await r.startAudio();
+    await r.localParticipant.publishTrack(mic);
+    $('endBtn').hidden = false; $('state').textContent = 'live';
+  } catch (e) {
+    $('state').textContent = 'error: ' + e.message; $('startBtn').disabled = false; room = null;
+  }
+};
+async function endCall() {
+  const r = room; room = null;
+  if (r) await r.disconnect();
+  $('endBtn').hidden = true; $('startBtn').disabled = false; $('state').textContent = 'ended';
+}
+$('endBtn').onclick = endCall;
+</script>
+</body>
+</html>

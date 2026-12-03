@@ -75,7 +75,9 @@ class FhirEHR:
     def __init__(self, base: str = config.FHIR_BASE, timeout: float = config.FHIR_TIMEOUT_S) -> None:
         self.base = base.rstrip("/")
         self.http = httpx.AsyncClient(base_url=self.base, timeout=timeout,
-                                      headers={"Accept": "application/fhir+json", "Content-Type": "application/fhir+json"})
+                                      headers={"Accept": "application/fhir+json", "Content-Type": "application/fhir+json",
+                                               # HAPI reuses cached search results for ~60 s; availability must be fresh.
+                                               "Cache-Control": "no-cache"})
         self._practitioners: dict[str, str] | None = None
         self._schedules: dict[str, str] | None = None  # schedule id -> practitioner id
 

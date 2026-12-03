@@ -34,7 +34,7 @@ from clinic_agent import config, timeutil  # noqa: E402
 from clinic_agent.agent import ClinicClient, Receptionist, build_llm  # noqa: E402
 from clinic_agent.prompt import GREETING, PROMPT_VERSION  # noqa: E402
 
-FHIR = httpx.Client(base_url=config.FHIR_BASE, timeout=30)
+FHIR = httpx.Client(base_url=config.FHIR_BASE, timeout=30, headers={"Cache-Control": "no-cache"})
 CALLER_MODEL = os.environ.get("CALLER_MODEL", "google/gemini-3.6-flash")
 MAX_TURNS = 14
 

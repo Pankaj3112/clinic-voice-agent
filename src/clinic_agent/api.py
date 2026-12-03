@@ -114,16 +114,19 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
                     if x["actor"]["reference"].startswith("Patient/")), "")
         for s in a.get("slot", []):
             by_slot[s["reference"].split("/")[1]] = {"patient": pid, "id": a["id"], "type": (a.get("appointmentType") or {}).get("text", "")}
+    log = store.audit_log(call_id, 50) if call_id else []
+    mine = {a["result"].get("appointment_id") for a in log if a["result"].get("appointment_id")}
     cols: dict[str, list] = {name: [] for name in docs.values()}
     for s in r:
         doc = docs.get(sched.get(s["schedule"]["reference"].split("/")[1], ""), "?")
         st = timeutil.parse(s["start"])
         cols.setdefault(doc, []).append({"time": f"{st:%H:%M}", "status": s["status"], "slot": s["id"],
-                                         "appt": by_slot.get(s["id"])})
+                                         "appt": by_slot.get(s["id"]),
+                                         "mine": (by_slot.get(s["id"]) or {}).get("id") in mine})
     return {
         "day": d.isoformat(), "day_label": f"{d:%A %-d %B}", "call_id": call_id,
         "calendar": cols,
-        "log": store.audit_log(call_id, 50) if call_id else [],
+        "log": log,
         "transcript": store.transcript(call_id) if call_id else [],
         "tasks": store.tasks(10),
     }

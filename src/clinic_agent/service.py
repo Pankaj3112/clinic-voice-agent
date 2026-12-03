@@ -310,11 +310,12 @@ class Receptionist:
             try:
                 await self.ehr.cancel(a["data"]["appointment_id"], "rescheduled by patient on phone")
                 return {"status": "rescheduled", "new": {"appointment": r.get("appointment"), "when": r["when"],
-                        "doctor": r["doctor"]}, "old_cancelled": a["data"]["when"]}
+                        "doctor": r["doctor"]}, "old_cancelled": a["data"]["when"], "appointment_id": r["appointment_id"]}
             except EHRError:
                 await asyncio.sleep(0.3)
         tid = self.store.add_task(call_id, "cancel", "reschedule: old appointment not cancelled", action, v[0])
         return {"status": "partial", "new": {"when": r["when"], "doctor": r["doctor"]}, "task_id": tid,
+                "appointment_id": r["appointment_id"],
                 "message": f"The new appointment is booked, but the old one on {a['data']['when']} couldn't be cancelled "
                            "yet. Tell the caller exactly that, and that the front desk will cancel it."}
 

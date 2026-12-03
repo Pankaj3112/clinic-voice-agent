@@ -17,6 +17,7 @@ services:
       LLM_BACKEND: vertex
       GCP_PROJECT: your-gcp-project
       GCP_LOCATION: global
+      VOICE_FILLERS: "1"
     ports: ["127.0.0.1:8791:8791"]
     volumes: ["data:/data"]
     depends_on: [fhir]

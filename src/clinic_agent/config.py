@@ -55,5 +55,6 @@ FLUX_EOT_THRESHOLD = float(os.environ.get("FLUX_EOT_THRESHOLD", "0.7"))
 FLUX_EAGER_EOT_THRESHOLD = float(os.environ.get("FLUX_EAGER_EOT_THRESHOLD", "0.5"))
 FLUX_EOT_TIMEOUT_MS = int(os.environ.get("FLUX_EOT_TIMEOUT_MS", "2000"))
 TTS_MODEL = os.environ.get("TTS_MODEL", "aura-2-thalia-en")
+VOICE_FILLERS = os.environ.get("VOICE_FILLERS", "0") == "1"  # holding lines spoken by code while tools run
 MAX_CALL_SECONDS = int(os.environ.get("MAX_CALL_SECONDS", "300"))
 MAX_CONCURRENT_CALLS = int(os.environ.get("MAX_CONCURRENT_CALLS", "2"))

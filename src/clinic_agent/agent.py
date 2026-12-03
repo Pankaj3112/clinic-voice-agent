@@ -62,10 +62,36 @@ def _out(result: dict) -> str:
     return json.dumps(result)
 
 
+# Spoken by code the moment a tool starts, so the caller never sits in silence while the EHR and the second LLM
+# trip run. Fixed text (no LLM), a few variants so it doesn't sound robotic. Not added to the chat history.
+FILLERS = {
+    "find_patient": ["Let me pull up your record.", "One moment while I find you.", "Let me look you up."],
+    "get_appointments": ["One sec.", "Let me check."],
+    "find_slots": ["Let me check the calendar.", "One moment, checking what's free.", "Let me see what we have."],
+    "book": ["Okay, booking that now.", "Great, one moment."],
+    "cancel": ["Okay, cancelling that now.", "One moment."],
+    "reschedule": ["Okay, moving it now.", "Great, one moment while I move that."],
+}
+
+
 class Receptionist(Agent):
     def __init__(self, clinic: ClinicClient, calendar: str) -> None:
         super().__init__(instructions=build_instructions(calendar))
         self.clinic = clinic
+        self._filler_n = 0
+
+    def _filler(self, context: RunContext, tool: str) -> None:
+        """Say a short holding line, unless the agent is already speaking (e.g. the LLM said "let me check")
+        or there is no voice (text-only evals)."""
+        session = context.session
+        if session.tts is None or tool not in FILLERS or session.agent_state == "speaking":
+            return
+        options = FILLERS[tool]
+        self._filler_n += 1
+        try:
+            session.say(options[self._filler_n % len(options)], add_to_chat_ctx=False)
+        except Exception:
+            log.debug("filler failed", exc_info=True)
 
     def _confirmation(self) -> dict:
         """What the caller actually heard and said, taken from the conversation by code (not by the LLM):
@@ -92,11 +118,13 @@ class Receptionist(Agent):
             date_of_birth: YYYY-MM-DD.
             phone: Only if asked for because two patients matched.
         """
+        self._filler(context, "find_patient")
         return _out(await self.clinic.tool("find_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone}))
 
     @function_tool()
     async def get_appointments(self, context: RunContext) -> str:
         """Re-read the verified caller's upcoming appointments (labels A1, A2...)."""
+        self._filler(context, "get_appointments")
         return _out(await self.clinic.tool("get_appointments", {}))
 
     @function_tool()
@@ -111,6 +139,7 @@ class Receptionist(Agent):
             doctor: A doctor's name, or "any". Leave empty for the caller's usual doctor.
             same_as: When moving an appointment, its label (A1): keeps the same doctor and visit type.
         """
+        self._filler(context, "find_slots")
         return _out(await self.clinic.tool("find_slots", {"from_date": from_date, "to_date": to_date,
                                                           "part_of_day": part_of_day, "doctor": doctor, "same_as": same_as}))
 
@@ -121,7 +150,9 @@ class Receptionist(Agent):
         Args:
             slot: The slot label, e.g. S2.
         """
-        return _out(await self.clinic.tool("book", {"slot": slot}, self._confirmation()))
+        ctx = self._confirmation()  # taken before the filler is spoken
+        self._filler(context, "book")
+        return _out(await self.clinic.tool("book", {"slot": slot}, ctx))
 
     @function_tool()
     async def cancel(self, context: RunContext, appointment: str) -> str:
@@ -130,7 +161,9 @@ class Receptionist(Agent):
         Args:
             appointment: The appointment label, e.g. A1.
         """
-        return _out(await self.clinic.tool("cancel", {"appointment": appointment}, self._confirmation()))
+        ctx = self._confirmation()  # taken before the filler is spoken
+        self._filler(context, "cancel")
+        return _out(await self.clinic.tool("cancel", {"appointment": appointment}, ctx))
 
     @function_tool()
     async def reschedule(self, context: RunContext, appointment: str, slot: str) -> str:
@@ -141,7 +174,9 @@ class Receptionist(Agent):
             appointment: The current appointment label, e.g. A1.
             slot: The new slot label, e.g. S2.
         """
-        return _out(await self.clinic.tool("reschedule", {"appointment": appointment, "slot": slot}, self._confirmation()))
+        ctx = self._confirmation()  # taken before the filler is spoken
+        self._filler(context, "reschedule")
+        return _out(await self.clinic.tool("reschedule", {"appointment": appointment, "slot": slot}, ctx))
 
     @function_tool()
     async def handoff(self, context: RunContext, reason: str, summary: str, emergency: bool = False) -> str:
@@ -230,6 +265,17 @@ async def entrypoint(ctx: JobContext) -> None:
         room_options=room_io.RoomOptions(
             audio_input=room_io.AudioInputOptions(noise_cancellation=noise_cancellation.BVC())),
     )
+    # Soft keyboard typing while the LLM is thinking, so a pause never sounds like a dropped call.
+    try:
+        from livekit.agents import AudioConfig, BackgroundAudioPlayer, BuiltinAudioClip
+
+        background = BackgroundAudioPlayer(thinking_sound=[
+            AudioConfig(BuiltinAudioClip.KEYBOARD_TYPING, volume=0.5),
+            AudioConfig(BuiltinAudioClip.KEYBOARD_TYPING2, volume=0.4),
+        ])
+        await background.start(room=ctx.room, agent_session=session)
+    except Exception:
+        log.warning("thinking sound unavailable", exc_info=True)
     log.info("call %s started, prompt %s", ctx.room.name, PROMPT_VERSION)
     session.say(GREETING)
 

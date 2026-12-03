@@ -93,7 +93,7 @@ async def classify(action: str, readback: str, reply: str) -> dict:
             contents=prompt,
             config=types.GenerateContentConfig(
                 temperature=0, response_mime_type="application/json", response_schema=SCHEMA,
-                thinking_config=types.ThinkingConfig(thinking_budget=0),
+                thinking_config=types.ThinkingConfig(thinking_level="minimal"),
             ),
         )
         out = json.loads(resp.text)

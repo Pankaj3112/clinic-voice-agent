@@ -231,7 +231,7 @@ async def entrypoint(ctx: JobContext) -> None:
     # LLM early when it's fairly sure the caller has finished; the draft is thrown away if they keep talking.
     stt = deepgram.STTv2(model=config.STT_MODEL, eot_threshold=config.FLUX_EOT_THRESHOLD,
                          eager_eot_threshold=config.FLUX_EAGER_EOT_THRESHOLD, eot_timeout_ms=config.FLUX_EOT_TIMEOUT_MS,
-                         keyterm=["Mehta", "Carter", "Alvarez", "appointment", "reschedule"])
+                         keyterm=["Mehta", "Carter", "Alvarez", "Novak", "appointment", "reschedule"])
     session = AgentSession(
         vad=ctx.proc.userdata["vad"], stt=stt, llm=build_llm(), tts=deepgram.TTS(model=config.TTS_MODEL),
         turn_handling={"turn_detection": "stt", "endpointing": {"min_delay": 0.0, "max_delay": 2.0},

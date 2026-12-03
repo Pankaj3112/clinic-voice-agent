@@ -84,6 +84,8 @@ def put(rtype: str, rid: str, body: dict) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--reset", action="store_true", help="delete earlier demo data first")
+    ap.add_argument("--demo-caller", action="store_true",
+                    help="add Elena Novak (born 14 March 1990) with Priya's 9:30 slot, for live demos; evals don't use it")
     args = ap.parse_args()
     # no-cache: HAPI reuses cached search results for ~60 s, which made the reset miss fresh appointments.
     http = httpx.Client(base_url=config.FHIR_BASE, timeout=120,
@@ -109,7 +111,8 @@ def main() -> None:
             "active": True, "actor": [{"reference": f"Practitioner/dr-{key}"}],
             "comment": f"Dr. {family}'s clinic calendar",
         }))
-    for key, given, family, dob, phone, doc in PATIENTS:
+    patients = PATIENTS + ([("p19", "Elena", "Novak", "1990-03-14", "+1 617 555 0119", "mehta")] if args.demo_caller else [])
+    for key, given, family, dob, phone, doc in patients:
         entries.append(put("Patient", key, {
             "name": [{"given": [given], "family": family}], "birthDate": dob,
             "telecom": [{"system": "phone", "value": phone, "use": "mobile"}],
@@ -139,7 +142,8 @@ def main() -> None:
     tz = config.CLINIC_TZ
     booked = [
         # (appointment id, patient, doctor, start, visit type)
-        ("appt-priya", "p01", "mehta", datetime.combine(d1, time(9, 30), tz), "follow-up"),
+        ("appt-priya", "p01", "mehta", datetime.combine(d1, time(11, 0) if args.demo_caller else time(9, 30), tz), "follow-up"),
+        *([("appt-elena", "p19", "mehta", datetime.combine(d1, time(9, 30), tz), "follow-up")] if args.demo_caller else []),
         ("appt-siobhan", "p04", "mehta", datetime.combine(d2, time(14, 0), tz), "annual physical"),
         ("appt-john-1", "p05", "carter", datetime.combine(d1, time(10, 0), tz), "follow-up"),
         ("appt-john-2", "p05", "carter", datetime.combine(d3, time(15, 30), tz), "lab review"),

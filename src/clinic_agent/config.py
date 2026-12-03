@@ -28,6 +28,8 @@ BOOKING_HORIZON_DAYS = 14
 PART_OF_DAY = {"morning": (8, 12), "afternoon": (12, 18), "any": (0, 24)}
 MAX_SLOTS_RETURNED = 3
 MAX_VERIFY_ATTEMPTS = 3
+# v2 (hill-climb step 1): writes need a code-checked read-back of the exact day + time. 0 reproduces v1.
+READBACK_CHECK = os.environ.get("READBACK_CHECK", "1") == "1"
 
 # --- services --------------------------------------------------------------------------------
 FHIR_BASE = os.environ.get("FHIR_BASE", "http://127.0.0.1:8080/fhir")

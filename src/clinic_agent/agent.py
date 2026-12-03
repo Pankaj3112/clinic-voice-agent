@@ -58,7 +58,7 @@ class ClinicClient:
 
 
 def _out(result: dict) -> str:
-    result = {k: v for k, v in result.items() if k not in ("ms", "classifier", "appointment_id", "task_id")}
+    result = {k: v for k, v in result.items() if k not in ("ms", "classifier", "appointment_id", "task_id", "start", "old_start")}
     return json.dumps(result)
 
 

@@ -85,7 +85,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--reset", action="store_true", help="delete earlier demo data first")
     args = ap.parse_args()
-    http = httpx.Client(base_url=config.FHIR_BASE, timeout=120, headers={"Content-Type": "application/fhir+json"})
+    # no-cache: HAPI reuses cached search results for ~60 s, which made the reset miss fresh appointments.
+    http = httpx.Client(base_url=config.FHIR_BASE, timeout=120,
+                        headers={"Content-Type": "application/fhir+json", "Cache-Control": "no-cache"})
 
     if args.reset:
         # Appointments the agent created carry our idempotency identifier: mark them cancelled. The seed below

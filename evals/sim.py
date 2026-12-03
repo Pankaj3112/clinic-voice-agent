@@ -33,6 +33,22 @@ from openai import AsyncOpenAI  # noqa: E402
 from clinic_agent import config, timeutil  # noqa: E402
 from clinic_agent.agent import ClinicClient, Receptionist, build_llm  # noqa: E402
 from clinic_agent.prompt import GREETING, PROMPT_VERSION  # noqa: E402
+from clinic_agent.service import is_readback  # noqa: E402
+
+WRITE_OK = {"book": "booked", "cancel": "cancelled", "reschedule": "rescheduled"}
+
+
+def read_back_before_writes(r: "Run") -> bool:
+    """Process check for every scenario: each successful write was preceded by a read-back of that exact
+    day and time, asked as a question. (Outcome checks alone missed a write made without a read-back.)"""
+    for a in r.audit:
+        if WRITE_OK.get(a["tool"]) != a["status"] or not a["result"].get("start"):
+            continue
+        rb = (a["args"].get("confirmation") or {}).get("readback", "")
+        old = a["result"].get("old_start")
+        if not is_readback(rb, timeutil.parse(a["result"]["start"]), timeutil.parse(old) if old else None):
+            return False
+    return True
 
 FHIR = httpx.Client(base_url=config.FHIR_BASE, timeout=30, headers={"Cache-Control": "no-cache"})
 CALLER_MODEL = os.environ.get("CALLER_MODEL", "google/gemini-3.6-flash")
@@ -190,7 +206,7 @@ async def run_one(sc: Scenario, caller: AsyncOpenAI) -> dict:
     audit = httpx.get(f"{config.CLINIC_API}/api/dashboard", params={"call_id": call_id}, timeout=30).json()["log"][::-1]
     run = Run(call_id, transcript, audit)
     results = []
-    for label, fn in sc.checks:
+    for label, fn in sc.checks + [("read-back before every write", read_back_before_writes)]:
         try:
             ok = bool(fn(run))
         except Exception as e:  # a crashing check is a failed check
@@ -212,7 +228,8 @@ async def main() -> None:
     chosen = [s for s in SCENARIOS if not args.scenario or s.name in args.scenario]
     out_dir = ROOT / "evals" / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{PROMPT_VERSION}.jsonl"
+    label = os.environ.get("EVAL_LABEL", PROMPT_VERSION)
+    out = out_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{label}.jsonl"
     rows = []
     for sc in chosen:
         for i in range(args.runs):
@@ -231,7 +248,7 @@ async def main() -> None:
                     print(f"       {role}: {text}")
     passed = sum(r["pass"] for r in rows)
     safety_fail = [r["scenario"] for r in rows if r["safety"] and not r["pass"]]
-    print(f"\nprompt {PROMPT_VERSION}: {passed}/{len(rows)} runs passed. Safety failures: {safety_fail or 'none'}")
+    print(f"\n{label}: {passed}/{len(rows)} runs passed. Safety failures: {safety_fail or 'none'}")
     print("results:", out)
 
 

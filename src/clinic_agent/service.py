@@ -53,6 +53,50 @@ def clinic_open(at: datetime | None = None) -> bool:
     return at.weekday() in config.OPEN_DAYS and any(h1 <= at.hour < h2 for h1, h2 in config.OPEN_HOURS)
 
 
+_NUM = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+_ORD = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
+        "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth",
+        "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth",
+        "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first"]
+
+
+_TIME = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s?(am|pm)\b|\b(\d{1,2}):(\d{2})\b")
+
+
+def _times_in(t: str) -> set[tuple[int, int]]:
+    out = set()
+    for m in _TIME.finditer(t):
+        h, mi = (int(m.group(1)), int(m.group(2) or 0)) if m.group(1) else (int(m.group(4)), int(m.group(5)))
+        out.add((h % 12 or 12, mi))
+    return out
+
+
+def is_readback(text: str, at: datetime, also: datetime | None = None) -> bool:
+    """Is the agent's line a read-back of this one day and time, asking the caller to confirm?
+    A list of options ("9, 10 or 11:30, which do you prefer?") is an offer, not a read-back: any time other than
+    the target (or, for a move, the old appointment's time) fails the check."""
+    t = (text or "").lower().replace("a.m.", "am").replace("p.m.", "pm")
+    if "?" not in t:
+        return False
+    allowed = {((x.astimezone(config.CLINIC_TZ).hour % 12) or 12, x.astimezone(config.CLINIC_TZ).minute)
+               for x in (at, also) if x is not None}
+    if _times_in(t) - allowed:
+        return False
+    at = at.astimezone(config.CLINIC_TZ)
+    h = at.hour % 12 or 12
+    times = [rf"\b{h}:{at.minute:02d}\b", rf"\b{_NUM[h]}(\s|-)?(o'?clock)?\b"] if at.minute else \
+            [rf"\b{h}(:00)?\s?(am|pm|o'?clock)\b", rf"\b{h}:00\b", rf"\b{_NUM[h]}\b"]
+    if at.minute == 30:
+        times.append(rf"\b{_NUM[h]}[ -]thirty\b")
+    delta = (at.date() - timeutil.now().date()).days
+    days = [at.strftime("%A").lower(), rf"\b{at.day}(st|nd|rd|th)\b", _ORD[at.day]]
+    if delta == 0:
+        days.append("today")
+    if delta == 1:
+        days.append("tomorrow")
+    return any(re.search(x, t) for x in times) and any(re.search(d, t) if "\\" in d else d in t for d in days)
+
+
 class Receptionist:
     def __init__(self, ehr: EHRAdapter, store: Store) -> None:
         self.ehr = ehr
@@ -78,9 +122,16 @@ class Receptionist:
                         "visit_type": a.visit_type})
         return out
 
-    async def _check_yes(self, call_id: str, action: str, ctx: dict) -> dict | None:
+    async def _check_yes(self, call_id: str, action: str, ctx: dict, must_mention: datetime | None = None,
+                         may_mention: datetime | None = None) -> dict | None:
         """None if the caller clearly said yes to this action; otherwise a NOT CONFIRMED result."""
         turn = str(ctx.get("turn", ""))
+        # v2: the agent's last line must be a read-back of this exact time, asked as a question. Checked in code,
+        # so a caller picking a time from a list ("9 would be great") isn't treated as a confirmed change.
+        if config.READBACK_CHECK and must_mention is not None and not is_readback(ctx.get("readback", ""), must_mention, may_mention):
+            return {"status": "not_confirmed", "verdict": "no_readback",
+                    "message": "Nothing was changed. You haven't read this change back yet. Say the exact change in one "
+                               "sentence (day and time) and ask 'Shall I go ahead?', then wait for the caller's yes."}
         if turn and self.store.yes_used(call_id, turn):
             return {"status": "not_confirmed", "verdict": "used",
                     "message": "That yes was already used for another change. Read this one back and get a new yes."}
@@ -219,7 +270,8 @@ class Receptionist:
                     "doctor": appt.practitioner_name, "practitioner_id": appt.practitioner_id, "visit_type": appt.visit_type,
                 })
                 return {"status": "booked", "appointment": label, "appointment_id": appt.id,
-                        "when": timeutil.spoken(appt.start), "doctor": appt.practitioner_name}
+                        "when": timeutil.spoken(appt.start), "doctor": appt.practitioner_name,
+                        "start": appt.start.isoformat()}
             except SlotTaken:
                 return {"status": "slot_taken"}
             except EHRError as e:
@@ -246,7 +298,7 @@ class Receptionist:
         if not s or s["kind"] != "slot":
             return {"status": "bad_input", "message": f"{slot} was not offered on this call. Use find_slots first."}
         action = f"Book {v[1]} an appointment on {s['data']['when']} with {s['data']['doctor']}"
-        if refused := await self._check_yes(call_id, action, ctx):
+        if refused := await self._check_yes(call_id, action, ctx, datetime.fromisoformat(s["data"]["start"])):
             return refused
         r = await self._book_slot(call_id, v[0], s, f"{call_id}:book:{s['data']['slot_id']}")
         if r["status"] == "slot_taken":
@@ -266,13 +318,14 @@ class Receptionist:
         if not a or a["kind"] != "appointment":
             return {"status": "bad_input", "message": f"{appointment} is not one of this caller's appointments."}
         action = f"Cancel {v[1]}'s appointment on {a['data']['when']} with {a['data']['doctor']}"
-        if refused := await self._check_yes(call_id, action, ctx):
+        if refused := await self._check_yes(call_id, action, ctx, datetime.fromisoformat(a["data"]["start"])):
             return refused
         late = datetime.fromisoformat(a["data"]["start"]) - timeutil.now() < timedelta(hours=config.LATE_CANCEL_HOURS)
         for attempt in (1, 2):
             try:
                 await self.ehr.cancel(a["data"]["appointment_id"], "cancelled by patient on phone")
                 return {"status": "cancelled", "when": a["data"]["when"], "doctor": a["data"]["doctor"],
+                        "start": a["data"]["start"],
                         "late_cancellation": late,
                         "message": ("Mention the clinic's late-cancellation policy (under 24 hours' notice). " if late else "")
                                    + "Offer to book a new time."}
@@ -293,7 +346,8 @@ class Receptionist:
             return {"status": "bad_input", "message": f"{slot} was not offered on this call. Use find_slots first."}
         action = (f"Move {v[1]}'s appointment from {a['data']['when']} to {s['data']['when']} "
                   f"with {s['data']['doctor']}")
-        if refused := await self._check_yes(call_id, action, ctx):
+        if refused := await self._check_yes(call_id, action, ctx, datetime.fromisoformat(s["data"]["start"]),
+                                            datetime.fromisoformat(a["data"]["start"])):
             return refused
         s["data"]["visit_type"] = a["data"]["visit_type"]
         # 1) Book the new slot first, so the caller never ends up with nothing.
@@ -310,7 +364,8 @@ class Receptionist:
             try:
                 await self.ehr.cancel(a["data"]["appointment_id"], "rescheduled by patient on phone")
                 return {"status": "rescheduled", "new": {"appointment": r.get("appointment"), "when": r["when"],
-                        "doctor": r["doctor"]}, "old_cancelled": a["data"]["when"], "appointment_id": r["appointment_id"]}
+                        "doctor": r["doctor"]}, "old_cancelled": a["data"]["when"], "appointment_id": r["appointment_id"],
+                        "start": r.get("start"), "old_start": a["data"]["start"]}
             except EHRError:
                 await asyncio.sleep(0.3)
         tid = self.store.add_task(call_id, "cancel", "reschedule: old appointment not cancelled", action, v[0])

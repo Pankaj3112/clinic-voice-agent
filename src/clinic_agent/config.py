@@ -1,0 +1,57 @@
+"""Settings. Secrets live outside the repo (default ~/.config/clinic-voice-agent/.env)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+
+SECRETS_FILE = Path(os.environ.get("CLINIC_AGENT_ENV", "~/.config/clinic-voice-agent/.env")).expanduser()
+load_dotenv(SECRETS_FILE)
+load_dotenv()
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# --- the fake clinic -------------------------------------------------------------------------
+CLINIC_NAME = os.environ.get("CLINIC_NAME", "Lakeside Family Clinic")
+AGENT_PERSONA = os.environ.get("AGENT_PERSONA", "Nora")
+CLINIC_TZ = ZoneInfo(os.environ.get("CLINIC_TZ", "America/New_York"))
+EMERGENCY_NUMBER = os.environ.get("EMERGENCY_NUMBER", "911")
+OPEN_DAYS = {0, 1, 2, 3, 4}  # Mon-Fri
+OPEN_HOURS = [(9, 12), (13, 17)]  # lunch 12-1
+SLOT_MINUTES = 30
+MIN_NOTICE_MINUTES = 120  # no bookings that start within 2 hours
+LATE_CANCEL_HOURS = 24
+BOOKING_HORIZON_DAYS = 14
+PART_OF_DAY = {"morning": (8, 12), "afternoon": (12, 18), "any": (0, 24)}
+MAX_SLOTS_RETURNED = 3
+MAX_VERIFY_ATTEMPTS = 3
+
+# --- services --------------------------------------------------------------------------------
+FHIR_BASE = os.environ.get("FHIR_BASE", "http://127.0.0.1:8080/fhir")
+FHIR_TIMEOUT_S = float(os.environ.get("FHIR_TIMEOUT_S", "4"))
+CLINIC_API = os.environ.get("CLINIC_API", "http://127.0.0.1:8791")
+DB_PATH = Path(os.environ.get("CLINIC_DB", ROOT / "logs" / "clinic.db"))
+LOG_DIR = Path(os.environ.get("LOG_DIR", ROOT / "logs"))
+IDENTIFIER_SYSTEM = "urn:clinic-voice-agent:idempotency"
+
+# --- models ----------------------------------------------------------------------------------
+# "openrouter": OpenRouter (local dev). "vertex": Vertex AI with ADC (GCP VM). "gemini": Gemini API key.
+LLM_BACKEND = os.environ.get("LLM_BACKEND", "openrouter")
+OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "google/gemini-3.1-flash-lite")
+OPENROUTER_CONFIRM_MODEL = os.environ.get("OPENROUTER_CONFIRM_MODEL", "google/gemini-3.1-flash-lite")
+LLM_MODEL = os.environ.get("LLM_MODEL", "gemini-3.1-flash-lite")
+CONFIRM_MODEL = os.environ.get("CONFIRM_MODEL", "gemini-3.1-flash-lite")  # the yes/no/unclear classifier
+GCP_PROJECT = os.environ.get("GCP_PROJECT", "")
+GCP_LOCATION = os.environ.get("GCP_LOCATION", "global")
+
+AGENT_NAME = os.environ.get("AGENT_NAME", "clinic-receptionist")
+STT_MODEL = os.environ.get("STT_MODEL", "flux-general-en")
+FLUX_EOT_THRESHOLD = float(os.environ.get("FLUX_EOT_THRESHOLD", "0.7"))
+FLUX_EAGER_EOT_THRESHOLD = float(os.environ.get("FLUX_EAGER_EOT_THRESHOLD", "0.5"))
+FLUX_EOT_TIMEOUT_MS = int(os.environ.get("FLUX_EOT_TIMEOUT_MS", "2000"))
+TTS_MODEL = os.environ.get("TTS_MODEL", "aura-2-thalia-en")
+MAX_CALL_SECONDS = int(os.environ.get("MAX_CALL_SECONDS", "300"))
+MAX_CONCURRENT_CALLS = int(os.environ.get("MAX_CONCURRENT_CALLS", "2"))

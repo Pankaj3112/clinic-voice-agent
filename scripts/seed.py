@@ -1,0 +1,171 @@
+"""Fill the local FHIR server with a fake clinic: 3 doctors, their schedules, 30-minute slots for the next
+14 days, ~20 fake patients and a few existing appointments. All data is made up.
+
+Tricky cases on purpose:
+- two different patients named Maria Garcia with the same date of birth (needs a phone to tell apart)
+- Siobhan O'Neill (speech-to-text will misspell it)
+- Priya Shah has an appointment tomorrow-ish to reschedule
+
+Usage: uv run python scripts/seed.py [--reset]
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+
+import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from clinic_agent import config  # noqa: E402
+
+TAG = {"system": "urn:clinic-voice-agent", "code": "demo-seed"}
+
+DOCTORS = [
+    ("mehta", "Anita", "Mehta"),
+    ("carter", "James", "Carter"),
+    ("alvarez", "Sofia", "Alvarez"),
+]
+
+# key, given, family, birthDate, phone, usual doctor
+PATIENTS = [
+    ("p01", "Priya", "Shah", "1985-04-12", "+1 617 555 0101", "mehta"),
+    ("p02", "Maria", "Garcia", "1990-07-21", "+1 617 555 0102", "carter"),
+    ("p03", "Maria", "Garcia", "1990-07-21", "+1 857 555 0193", "alvarez"),
+    ("p04", "Siobhan", "O'Neill", "1978-11-03", "+1 617 555 0104", "mehta"),
+    ("p05", "John", "Smith", "1962-02-14", "+1 617 555 0105", "carter"),
+    ("p06", "Wei", "Chen", "1995-09-30", "+1 617 555 0106", "alvarez"),
+    ("p07", "Robert", "Johnson", "1950-12-01", "+1 617 555 0107", "mehta"),
+    ("p08", "Aisha", "Bello", "2001-05-17", "+1 617 555 0108", "carter"),
+    ("p09", "Daniel", "Kowalski", "1988-08-08", "+1 617 555 0109", "alvarez"),
+    ("p10", "Emily", "Nguyen", "1993-03-25", "+1 617 555 0110", "mehta"),
+    ("p11", "Carlos", "Rivera", "1975-06-11", "+1 617 555 0111", "carter"),
+    ("p12", "Hannah", "Schmidt", "1982-01-29", "+1 617 555 0112", "alvarez"),
+    ("p13", "Michael", "Brown", "1969-10-10", "+1 617 555 0113", "mehta"),
+    ("p14", "Fatima", "Khan", "1998-04-04", "+1 617 555 0114", "carter"),
+    ("p15", "Liam", "Murphy", "2005-12-19", "+1 617 555 0115", "alvarez"),
+    ("p16", "Grace", "Lee", "1987-07-07", "+1 617 555 0116", "mehta"),
+    ("p17", "Arjun", "Patel", "1991-11-23", "+1 617 555 0117", "carter"),
+    ("p18", "Olivia", "Davis", "1979-09-15", "+1 617 555 0118", "alvarez"),
+]
+
+
+def next_open_day(d: date, n: int = 1) -> date:
+    while n:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            n -= 1
+    return d
+
+
+def slot_times(start_day: date, days: int):
+    for i in range(days):
+        d = start_day + timedelta(days=i)
+        if d.weekday() not in config.OPEN_DAYS:
+            continue
+        for h1, h2 in config.OPEN_HOURS:
+            t = datetime.combine(d, time(h1), config.CLINIC_TZ)
+            while t.hour < h2:
+                yield t, t + timedelta(minutes=config.SLOT_MINUTES)
+                t += timedelta(minutes=config.SLOT_MINUTES)
+
+
+def tx(entries: list[dict]) -> dict:
+    return {"resourceType": "Bundle", "type": "transaction", "entry": entries}
+
+
+def put(rtype: str, rid: str, body: dict) -> dict:
+    body = {"resourceType": rtype, "id": rid, "meta": {"tag": [TAG]}, **body}
+    return {"resource": body, "request": {"method": "PUT", "url": f"{rtype}/{rid}"}}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--reset", action="store_true", help="delete earlier demo data first")
+    args = ap.parse_args()
+    http = httpx.Client(base_url=config.FHIR_BASE, timeout=120, headers={"Content-Type": "application/fhir+json"})
+
+    if args.reset:
+        # Appointments the agent created carry our idempotency identifier: mark them cancelled. The seed below
+        # re-PUTs every slot and seeded appointment, which restores their original state.
+        r = http.get("/Appointment", params={"identifier": f"{config.IDENTIFIER_SYSTEM}|", "_count": 500})
+        made = [e["resource"] for e in r.json().get("entry", [])]
+        for a in made:
+            if a.get("status") != "cancelled":
+                a["status"] = "cancelled"
+                http.put(f"/Appointment/{a['id']}", json=a).raise_for_status()
+        print("reset: cancelled", len(made), "agent-made appointments")
+
+    entries = []
+    for key, given, family in DOCTORS:
+        entries.append(put("Practitioner", f"dr-{key}", {
+            "name": [{"given": [given], "family": family, "prefix": ["Dr."]}],
+        }))
+        entries.append(put("Schedule", f"sched-{key}", {
+            "active": True, "actor": [{"reference": f"Practitioner/dr-{key}"}],
+            "comment": f"Dr. {family}'s clinic calendar",
+        }))
+    for key, given, family, dob, phone, doc in PATIENTS:
+        entries.append(put("Patient", key, {
+            "name": [{"given": [given], "family": family}], "birthDate": dob,
+            "telecom": [{"system": "phone", "value": phone, "use": "mobile"}],
+            "generalPractitioner": [{"reference": f"Practitioner/dr-{doc}"}],
+        }))
+    r = http.post("/", json=tx(entries))
+    r.raise_for_status()
+    print("people + schedules:", len(entries))
+
+    today = datetime.now(config.CLINIC_TZ).date()
+    slot_entries = []
+    slots: dict[tuple[str, datetime], str] = {}
+    for key, _, _ in DOCTORS:
+        for s, e in slot_times(today, config.BOOKING_HORIZON_DAYS + 7):
+            sid = f"slot-{key}-{s:%Y%m%d%H%M}"
+            slots[(key, s)] = sid
+            slot_entries.append(put("Slot", sid, {
+                "schedule": {"reference": f"Schedule/sched-{key}"}, "status": "free",
+                "start": s.isoformat(), "end": e.isoformat(),
+            }))
+    for i in range(0, len(slot_entries), 300):
+        r = http.post("/", json=tx(slot_entries[i:i + 300]))
+        r.raise_for_status()
+    print("slots:", len(slot_entries))
+
+    d1, d2, d3 = next_open_day(today), next_open_day(today, 2), next_open_day(today, 3)
+    tz = config.CLINIC_TZ
+    booked = [
+        # (appointment id, patient, doctor, start, visit type)
+        ("appt-priya", "p01", "mehta", datetime.combine(d1, time(9, 30), tz), "follow-up"),
+        ("appt-siobhan", "p04", "mehta", datetime.combine(d2, time(14, 0), tz), "annual physical"),
+        ("appt-john-1", "p05", "carter", datetime.combine(d1, time(10, 0), tz), "follow-up"),
+        ("appt-john-2", "p05", "carter", datetime.combine(d3, time(15, 30), tz), "lab review"),
+        ("appt-maria2", "p02", "carter", datetime.combine(d2, time(9, 0), tz), "follow-up"),
+        # Fill Dr. Mehta's whole morning on d3 so "that morning" has nothing free.
+        *[(f"appt-fill-{h}{m}", "p13", "mehta", datetime.combine(d3, time(h, m), tz), "follow-up")
+          for h in (9, 10, 11) for m in (0, 30)],
+    ]
+    entries = []
+    for aid, pid, doc, start, vtype in booked:
+        sid = slots[(doc, start)]
+        entries.append(put("Slot", sid, {
+            "schedule": {"reference": f"Schedule/sched-{doc}"}, "status": "busy",
+            "start": start.isoformat(), "end": (start + timedelta(minutes=30)).isoformat(),
+        }))
+        entries.append(put("Appointment", aid, {
+            "status": "booked", "appointmentType": {"text": vtype},
+            "start": start.isoformat(), "end": (start + timedelta(minutes=30)).isoformat(),
+            "slot": [{"reference": f"Slot/{sid}"}],
+            "participant": [
+                {"actor": {"reference": f"Patient/{pid}"}, "status": "accepted"},
+                {"actor": {"reference": f"Practitioner/dr-{doc}"}, "status": "accepted"},
+            ],
+        }))
+    r = http.post("/", json=tx(entries))
+    r.raise_for_status()
+    print("appointments:", len(booked), "| Priya's is", d1, "9:30 with Dr. Mehta")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,255 @@
+"""LiveKit voice worker: the receptionist on the call. It talks; every EHR action goes through the Clinic API.
+
+Run:  uv run python -m clinic_agent.agent dev
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+
+import httpx
+from livekit import rtc
+from livekit.agents import Agent, AgentServer, AgentSession, JobContext, JobProcess, RunContext, cli, function_tool, room_io
+from livekit.plugins import deepgram, noise_cancellation, openai, silero
+
+from . import config
+from .prompt import GREETING, PROMPT_VERSION, build_instructions
+
+log = logging.getLogger("agent")
+
+
+class ClinicClient:
+    """Calls the Clinic API for one call."""
+
+    def __init__(self, call_id: str, base: str = config.CLINIC_API) -> None:
+        self.call_id = call_id
+        self.http = httpx.AsyncClient(base_url=base, timeout=15)
+
+    async def start(self) -> dict:
+        r = await self.http.post("/api/calls", json={"call_id": self.call_id})
+        r.raise_for_status()
+        return r.json()
+
+    async def tool(self, name: str, args: dict, ctx: dict | None = None) -> dict:
+        try:
+            r = await self.http.post(f"/api/calls/{self.call_id}/tools/{name}", json={"args": args, "ctx": ctx or {}})
+            r.raise_for_status()
+            return r.json()
+        except httpx.HTTPError as e:
+            log.warning("tool %s failed: %r", name, e)
+            return {"status": "error", "message": "The clinic system isn't responding. Nothing was changed. "
+                                                  "Offer a callback from the front desk."}
+
+    async def transcript(self, role: str, text: str) -> None:
+        try:
+            await self.http.post(f"/api/calls/{self.call_id}/transcript", json={"role": role, "text": text})
+        except httpx.HTTPError:
+            pass
+
+    async def end(self) -> None:
+        try:
+            await self.http.post(f"/api/calls/{self.call_id}/end")
+        finally:
+            await self.http.aclose()
+
+
+def _out(result: dict) -> str:
+    result = {k: v for k, v in result.items() if k not in ("ms", "classifier", "appointment_id", "task_id")}
+    return json.dumps(result)
+
+
+class Receptionist(Agent):
+    def __init__(self, clinic: ClinicClient, calendar: str) -> None:
+        super().__init__(instructions=build_instructions(calendar))
+        self.clinic = clinic
+
+    def _confirmation(self) -> dict:
+        """What the caller actually heard and said, taken from the conversation by code (not by the LLM):
+        the agent's last spoken line and the caller's reply to it, plus a turn number so one yes = one write."""
+        readback, reply, user_turns = "", "", 0
+        items = [i for i in self.chat_ctx.items if getattr(i, "type", "") == "message" and i.role in ("user", "assistant")]
+        for i in items:
+            if i.role == "user":
+                user_turns += 1
+        for i in reversed(items):
+            if i.role == "user" and not reply:
+                reply = i.text_content or ""
+            elif i.role == "assistant" and reply:
+                readback = i.text_content or ""
+                break
+        return {"readback": readback, "reply": reply, "turn": str(user_turns)}
+
+    @function_tool()
+    async def find_patient(self, context: RunContext, name: str, date_of_birth: str, phone: str | None = None) -> str:
+        """Verify the caller. Returns their first name and upcoming appointments (labels A1, A2...).
+
+        Args:
+            name: The caller's full name as they said or spelled it.
+            date_of_birth: YYYY-MM-DD.
+            phone: Only if asked for because two patients matched.
+        """
+        return _out(await self.clinic.tool("find_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone}))
+
+    @function_tool()
+    async def get_appointments(self, context: RunContext) -> str:
+        """Re-read the verified caller's upcoming appointments (labels A1, A2...)."""
+        return _out(await self.clinic.tool("get_appointments", {}))
+
+    @function_tool()
+    async def find_slots(self, context: RunContext, from_date: str, to_date: str | None = None,
+                         part_of_day: str = "any", doctor: str | None = None, same_as: str | None = None) -> str:
+        """Find free appointment times. Returns at most 3 slots with labels (S1, S2...).
+
+        Args:
+            from_date: YYYY-MM-DD copied from the calendar.
+            to_date: YYYY-MM-DD for a range ("next week"); leave empty for one day.
+            part_of_day: morning, afternoon or any.
+            doctor: A doctor's name, or "any". Leave empty for the caller's usual doctor.
+            same_as: When moving an appointment, its label (A1): keeps the same doctor and visit type.
+        """
+        return _out(await self.clinic.tool("find_slots", {"from_date": from_date, "to_date": to_date,
+                                                          "part_of_day": part_of_day, "doctor": doctor, "same_as": same_as}))
+
+    @function_tool()
+    async def book(self, context: RunContext, slot: str) -> str:
+        """Book a slot for the verified caller. Only after reading it back and getting a clear yes.
+
+        Args:
+            slot: The slot label, e.g. S2.
+        """
+        return _out(await self.clinic.tool("book", {"slot": slot}, self._confirmation()))
+
+    @function_tool()
+    async def cancel(self, context: RunContext, appointment: str) -> str:
+        """Cancel one of the verified caller's appointments. Only after reading it back and getting a clear yes.
+
+        Args:
+            appointment: The appointment label, e.g. A1.
+        """
+        return _out(await self.clinic.tool("cancel", {"appointment": appointment}, self._confirmation()))
+
+    @function_tool()
+    async def reschedule(self, context: RunContext, appointment: str, slot: str) -> str:
+        """Move an appointment to a new slot (books the new one, then cancels the old one). Only after reading
+        both back and getting a clear yes.
+
+        Args:
+            appointment: The current appointment label, e.g. A1.
+            slot: The new slot label, e.g. S2.
+        """
+        return _out(await self.clinic.tool("reschedule", {"appointment": appointment, "slot": slot}, self._confirmation()))
+
+    @function_tool()
+    async def handoff(self, context: RunContext, reason: str, summary: str, emergency: bool = False) -> str:
+        """Pass the caller to a person: emergencies, medical questions, requests for a human, anything you can't do.
+
+        Args:
+            reason: A few words, e.g. "chest pain" or "billing question".
+            summary: One sentence for the staff member: who, what they want, what was done.
+            emergency: True for anything that may be a medical emergency.
+        """
+        return _out(await self.clinic.tool("handoff", {"reason": reason, "summary": summary, "emergency": emergency}))
+
+
+# ---- models -------------------------------------------------------------------------------------
+def build_llm():
+    if config.LLM_BACKEND == "vertex":
+        from livekit.plugins import google
+
+        return google.LLM(model=config.LLM_MODEL, vertexai=True, project=config.GCP_PROJECT,
+                          location=config.GCP_LOCATION, temperature=0.2,
+                          thinking_config={"thinking_level": "minimal"})
+    if config.LLM_BACKEND == "gemini":
+        from livekit.plugins import google
+
+        return google.LLM(model=config.LLM_MODEL, temperature=0.2)
+    return openai.LLM.with_openrouter(model=config.OPENROUTER_MODEL, temperature=0.2, reasoning_effort="minimal",
+                                      provider={"order": ["google-ai-studio", "google-vertex"], "allow_fallbacks": True},
+                                      app_name="clinic-voice-agent")
+
+
+# Adaptive (model-based) barge-in tells real interruptions from noise, echo and "mm-hmm"; if it was a false
+# alarm the agent resumes where it stopped.
+INTERRUPTION = {"mode": "adaptive", "min_duration": 0.5, "resume_false_interruption": True, "false_interruption_timeout": 1.0}
+
+server = AgentServer(num_idle_processes=1)
+
+
+def prewarm(proc: JobProcess) -> None:
+    proc.userdata["vad"] = silero.VAD.load()
+
+
+server.setup_fnc = prewarm
+
+
+@server.rtc_session(agent_name=config.AGENT_NAME)
+async def entrypoint(ctx: JobContext) -> None:
+    await ctx.connect()
+    clinic = ClinicClient(ctx.room.name)
+    info = await clinic.start()
+
+    # Deepgram Flux does speech-to-text and end-of-turn detection in one model. Eager end-of-turn starts the
+    # LLM early when it's fairly sure the caller has finished; the draft is thrown away if they keep talking.
+    stt = deepgram.STTv2(model=config.STT_MODEL, eot_threshold=config.FLUX_EOT_THRESHOLD,
+                         eager_eot_threshold=config.FLUX_EAGER_EOT_THRESHOLD, eot_timeout_ms=config.FLUX_EOT_TIMEOUT_MS,
+                         keyterm=["Mehta", "Carter", "Alvarez", "appointment", "reschedule"])
+    session = AgentSession(
+        vad=ctx.proc.userdata["vad"], stt=stt, llm=build_llm(), tts=deepgram.TTS(model=config.TTS_MODEL),
+        turn_handling={"turn_detection": "stt", "endpointing": {"min_delay": 0.0, "max_delay": 2.0},
+                       "interruption": INTERRUPTION},
+    )
+
+    last_user_stop: dict[str, float | None] = {"t": None}
+
+    @session.on("conversation_item_added")
+    def _on_item(ev) -> None:
+        item = ev.item
+        role = getattr(item, "role", None)
+        if role not in ("user", "assistant"):
+            return
+        m = dict(getattr(item, "metrics", {}) or {})
+        text = item.text_content or ""
+        if role == "user":
+            last_user_stop["t"] = m.get("stopped_speaking_at")
+        elif last_user_stop["t"] and m.get("started_speaking_at"):
+            text += f"  ⏱ {m['started_speaking_at'] - last_user_stop['t']:.2f}s"
+            last_user_stop["t"] = None
+        asyncio.create_task(clinic.transcript(role, text))
+
+    async def _shutdown() -> None:
+        await clinic.end()
+
+    ctx.add_shutdown_callback(_shutdown)
+
+    await session.start(
+        agent=Receptionist(clinic, info["calendar"]), room=ctx.room,
+        room_options=room_io.RoomOptions(
+            audio_input=room_io.AudioInputOptions(noise_cancellation=noise_cancellation.BVC())),
+    )
+    log.info("call %s started, prompt %s", ctx.room.name, PROMPT_VERSION)
+    session.say(GREETING)
+
+    async def _time_limit() -> None:
+        await asyncio.sleep(config.MAX_CALL_SECONDS)
+        h = session.say("We've reached the time limit for this demo call. Goodbye!", allow_interruptions=False)
+        try:
+            await asyncio.wait_for(h.wait_for_playout(), timeout=10)
+        except Exception:
+            pass
+        ctx.shutdown(reason="time limit")
+
+    asyncio.create_task(_time_limit())
+
+    @ctx.room.on("participant_disconnected")
+    def _caller_left(p: rtc.RemoteParticipant) -> None:
+        if p.kind != rtc.ParticipantKind.PARTICIPANT_KIND_AGENT:
+            ctx.shutdown(reason="caller left")
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    cli.run_app(server)

@@ -1,0 +1,26 @@
+[project]
+name = "clinic-voice-agent"
+version = "0.1.0"
+description = "Nora: a voice receptionist that books, reschedules and cancels appointments in an EHR over FHIR"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "httpx>=0.28",
+    "uvicorn[standard]>=0.30",
+    "python-dotenv>=1.0",
+    "google-genai>=1.0",
+    "openai>=1.50",
+    "livekit-agents[deepgram,elevenlabs,google,openai,silero,turn-detector]>=1.9.0",
+    "livekit-api>=1.2.3",
+    "livekit-plugins-noise-cancellation>=0.3.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "clinic_agent"
+
+[dependency-groups]
+dev = ["pytest>=8"]

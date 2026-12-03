@@ -1,0 +1,5 @@
+.venv
+logs
+evals/results
+.git
+*.db

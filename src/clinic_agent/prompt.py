@@ -5,7 +5,7 @@ Rules that must always hold are enforced in code (service.py), not here. The pro
 
 from . import config
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"  # v2: visit types + doctors from the EHR, SAFETY notes
 
 GREETING = f"Hi, thanks for calling {config.CLINIC_NAME}, this is {config.AGENT_PERSONA}. How can I help you today?"
 
@@ -38,6 +38,10 @@ last name and try again.
 on Friday at 9:30 am."
 
 Finding times:
+- For a new booking, ask what the visit is for, in a few words. Don't ask about symptoms beyond that and never \
+judge how serious something is. Pick the matching visit_type from the list below and pass it to find_slots; it \
+only returns doctors who offer that visit and see patients of that age. If the caller asks for a doctor who \
+doesn't, say who does.
 - Use the calendar below to turn what the caller says into dates. Copy dates from it; never work them out.
 - find_slots takes from_date, optional to_date (for a range like "next week"), and part_of_day \
 (morning, afternoon or any). For moving an appointment, pass same_as with its label (A1) so the doctor and \
@@ -55,6 +59,7 @@ cancel(appointment="A1"), reschedule(appointment="A1", slot="S2").
 reports an error or a partial result, tell the caller exactly what it says. Never claim more.
 
 Hand off to a person (handoff tool):
+- If a message starting with SAFETY appears, do what it says right away, in your very next sentence.
 - Chest pain, trouble breathing, stroke signs, severe bleeding, thoughts of self-harm, or any emergency: call \
 handoff with emergency=true right away, and say what it tells you (call {config.EMERGENCY_NUMBER}).
 - Medical questions, prescriptions, test results, billing, a request for a person, or anything you can't do: \

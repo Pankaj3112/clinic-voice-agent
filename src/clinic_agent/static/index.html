@@ -253,11 +253,12 @@ function describe(a) {
     case 'find_patient:multiple_matches': return ['guard', 'Two patients match', 'asks for phone', 'guard', 'Same name and birthday, so Nora asks for the phone number on file.'];
     case 'find_patient:locked': return ['bad', 'Verification locked', 'code check', 'guard', 'Three failed tries. Only a handoff is possible now.'];
     case 'get_appointments:ok': return ['info', `Checked appointments <span class="t2">· ${ups.map(x => compact(x.when)).join(', ') || 'none'}</span>`, '', '', ups.map(x => `${esc(x.label)} · ${esc(x.when)}`).join('<br>') || 'None upcoming.'];
-    case 'find_slots:ok': return ['info', `${r.none_in_window ? 'Nothing free then · nearest:' : 'Offered'} ${slotChips(r.slots || [])}`, '', '', (r.slots || []).map(s => `${esc(s.when)} · ${esc(s.doctor)}`).join('<br>')];
+    case 'find_slots:ok': return ['info', `${r.none_in_window ? 'Nothing free then · nearest:' : 'Offered'}${g.visit_type ? ` <span class="t2">${esc(g.visit_type)}</span>` : ''} ${slotChips(r.slots || [])}`, '', '', (r.slots || []).map(s => `${esc(s.when)} · ${esc(s.doctor)}`).join('<br>')];
     case 'book:booked': return ['ok', `Booked <b>${compact(r.when)}</b> <span class="t2">· ${esc(r.doctor)}</span>`, 'EHR', 'ok', `${esc(r.when)} with ${esc(r.doctor)}.${quote}`];
     case 'cancel:cancelled': return ['ok', `Cancelled <span class="was">${compact(r.when)}</span> <span class="t2">· ${esc(r.doctor)}</span>`, 'EHR', 'ok', `${esc(r.when)} with ${esc(r.doctor)}${r.late_cancellation ? ' (late cancellation)' : ''}.${quote}`];
     case 'reschedule:rescheduled': return ['ok', `Moved <span class="was">${compact(r.old_cancelled)}</span><span class="arr">→</span><b>${compact(r.new?.when)}</b>`, 'EHR', 'ok', `New one booked first (${esc(r.new?.when)}), then the old one (${esc(r.old_cancelled)}) cancelled.${quote}`];
     case 'reschedule:partial': return ['bad', 'New time booked, old one still open', 'front desk task', '', 'The front desk will cancel the old one.'];
+    case 'red_flag:flagged': return ['bad', `Red flag: <b>${esc((g.flags || []).join(', '))}</b> <span class="t2">· on-call alerted, booking locked</span>`, 'code check', 'guard', `Caller said: “${esc(g.text)}”. The clinic's red-flag list matched, so code created an urgent task for the on-call team and blocked any booking for the rest of this call. The model was told to give the emergency script.`];
     case 'handoff:emergency': return ['bad', 'Emergency handoff', 'told to call 911', '', esc(g.summary)];
     case 'handoff:transferring': return ['info', 'Transferred to the front desk', '', '', esc(g.summary)];
     case 'handoff:callback': return ['info', 'Callback booked for the front desk', '', '', esc(g.summary)];
@@ -267,6 +268,8 @@ function describe(a) {
     return ['guard', `Held the ${esc(a.tool)} <span class="t2">· ${r.verdict === 'no_readback' ? 'not read back yet' : 'no clear yes yet'}</span>`, 'code check', 'guard', `Nothing changed. ${why}${quote}`];
   }
   if (st === 'unknown') return ['guard', 'Slow system, double-checking', '', '', esc(r.message)];
+  if (st === 'blocked_safety') return ['guard', `${esc(a.tool)} blocked <span class="t2">· emergency path</span>`, 'code check', 'guard', 'After a red flag, nothing can be booked on this call.'];
+  if (st === 'wrong_doctor') return ['guard', `That doctor doesn't do this visit <span class="t2">· ${esc(g.visit_type)}</span>`, 'routing', 'guard', esc(r.message)];
   if (st === 'slot_taken') return ['bad', 'That time was just taken', '', '', 'Someone else booked it first.'];
   if (st === 'ehr_error' || st === 'error') return ['bad', 'Clinic system not responding', '', '', 'Nothing was claimed as done.'];
   if (st === 'not_verified') return ['guard', `${esc(a.tool)} refused`, 'not verified', 'guard', ''];

@@ -28,6 +28,17 @@ BOOKING_HORIZON_DAYS = 14
 PART_OF_DAY = {"morning": (8, 12), "afternoon": (12, 18), "any": (0, 24)}
 MAX_SLOTS_RETURNED = 3
 MAX_VERIFY_ATTEMPTS = 3
+# Visit types the clinic books (clinic settings). The model picks one from this list from the caller's own words;
+# which doctor offers which type lives in the EHR (PractitionerRole), not in the prompt.
+VISIT_TYPES = {
+    "sick visit": "a new problem: fever, cough, ear pain, rash, minor injury",
+    "follow-up": "checking in on something a doctor already saw",
+    "chronic care": "ongoing conditions: diabetes, blood pressure, asthma, thyroid",
+    "annual physical": "yearly check-up for adults",
+    "lab review": "going over blood test or other lab results",
+    "well-child": "routine check-up or vaccines for a child under 18",
+    "women's health": "pap smear, contraception, pregnancy test",
+}
 # v2 (hill-climb step 1): writes need a code-checked read-back of the exact day + time. 0 reproduces v1.
 READBACK_CHECK = os.environ.get("READBACK_CHECK", "1") == "1"
 # v3 (hill-climb step 2): find_patient refuses a date of birth / phone the caller never said. 0 = v2.

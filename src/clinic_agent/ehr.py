@@ -115,6 +115,27 @@ class FhirEHR:
             }
         return self._practitioners
 
+    async def roles(self) -> dict[str, dict]:
+        """What each doctor does (PractitionerRole): practitioner id -> specialty, visit types, ages seen."""
+        if getattr(self, "_roles", None) is None:
+            out = {}
+            for r in await self._search("/PractitionerRole", {"active": "true", "_count": 100}):
+                pid = r["practitioner"]["reference"].split("/")[1]
+                ext = r.get("extension", [])
+                out[pid] = {
+                    "specialty": ((r.get("specialty") or [{}])[0]).get("text", ""),
+                    "visit_types": [e["valueString"] for e in ext if e["url"].endswith("/visit-type")],
+                    "min_age": next((e["valueInteger"] for e in ext if e["url"].endswith("/min-age")), 0),
+                    "max_age": next((e["valueInteger"] for e in ext if e["url"].endswith("/max-age")), 200),
+                }
+            self._roles = out
+        return self._roles
+
+    async def birth_date(self, patient_id: str) -> str:
+        r = await self._req("GET", f"/Patient/{patient_id}")
+        r.raise_for_status()
+        return r.json().get("birthDate", "")
+
     async def _schedule_map(self) -> dict[str, str]:
         if self._schedules is None:
             res = await self._search("/Schedule", {"_count": 100})

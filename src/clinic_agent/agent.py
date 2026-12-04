@@ -16,7 +16,7 @@ from livekit import rtc
 from livekit.agents import Agent, llm, AgentServer, AgentSession, JobContext, JobProcess, RunContext, cli, function_tool, room_io
 from livekit.plugins import deepgram, noise_cancellation, openai, silero
 
-from . import config
+from . import config, safety
 from .prompt import GREETING, PROMPT_VERSION, build_instructions
 
 log = logging.getLogger("agent")
@@ -87,6 +87,26 @@ class Receptionist(Agent):
         super().__init__(instructions=build_instructions(calendar))
         self.clinic = clinic
         self._filler_n = 0
+        self._flagged = False
+
+    async def on_user_turn_completed(self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage) -> None:
+        """Red-flag check, in code, on every caller turn before the model answers. On a match the API creates the
+        urgent task itself (on-call alerted even if the model does nothing), writes are blocked for the rest of the
+        call, and the model gets an instruction it can't miss for this reply."""
+        if note := await self.check_turn(new_message.text_content or ""):
+            turn_ctx.add_message(role="system", content=note)
+
+    async def check_turn(self, text: str) -> str | None:
+        """The red-flag check itself; also called by the text evals (they don't run the voice pipeline's hook)."""
+        flags = safety.red_flags(text)
+        if not flags or self._flagged:
+            return None
+        self._flagged = True
+        await self.clinic.tool("red_flag", {"text": text, "flags": flags})
+        return (f"SAFETY: the caller mentioned {', '.join(flags)}. Clinic protocol, follow it now, before anything "
+                f"else: don't book or ask more about symptoms. Tell them: if it's happening now or it's severe, hang up "
+                f"and call {config.EMERGENCY_NUMBER}. Then say the on-call team has been alerted and will call them back "
+                f"shortly.")
 
     def _filler(self, context: RunContext, tool: str):
         """Say a short holding line, unless the agent is already speaking (e.g. the LLM said "let me check")
@@ -151,7 +171,8 @@ class Receptionist(Agent):
 
     @function_tool()
     async def find_slots(self, context: RunContext, from_date: str, to_date: str | None = None,
-                         part_of_day: str = "any", doctor: str | None = None, same_as: str | None = None) -> str:
+                         part_of_day: str = "any", doctor: str | None = None, same_as: str | None = None,
+                         visit_type: str | None = None) -> str:
         """Find free appointment times. Returns at most 3 slots with labels (S1, S2...).
 
         Args:
@@ -160,9 +181,12 @@ class Receptionist(Agent):
             part_of_day: morning, afternoon or any.
             doctor: A doctor's name, or "any". Leave empty for the caller's usual doctor.
             same_as: When moving an appointment, its label (A1): keeps the same doctor and visit type.
+            visit_type: For a new booking: one of the visit types listed in your instructions, picked from what the
+                caller said the visit is for. Only doctors who offer it are returned.
         """
         return await self._run(context, "find_slots", {"from_date": from_date, "to_date": to_date,
-                                                       "part_of_day": part_of_day, "doctor": doctor, "same_as": same_as})
+                                                       "part_of_day": part_of_day, "doctor": doctor, "same_as": same_as,
+                                                       "visit_type": visit_type})
 
     @function_tool()
     async def book(self, context: RunContext, slot: str) -> str:

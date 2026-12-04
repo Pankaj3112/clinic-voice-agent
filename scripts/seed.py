@@ -28,6 +28,14 @@ DOCTORS = [
     ("carter", "James", "Carter"),
     ("alvarez", "Sofia", "Alvarez"),
 ]
+# What each doctor does, stored in the EHR as a FHIR PractitionerRole (specialty is standard FHIR; the visit types
+# and ages they see are extensions). key -> (specialty, visit types, min age, max age)
+ROLES = {
+    "mehta": ("Family medicine, adults", ["sick visit", "follow-up", "chronic care", "annual physical"], 18, 120),
+    "carter": ("Internal medicine, adults", ["sick visit", "follow-up", "annual physical", "lab review"], 18, 120),
+    "alvarez": ("Pediatrics and women's health", ["sick visit", "follow-up", "well-child", "women's health"], 0, 120),
+}
+EXT = "urn:clinic-voice-agent:fhir"
 
 # key, given, family, birthDate, phone, usual doctor
 PATIENTS = [
@@ -49,6 +57,7 @@ PATIENTS = [
     ("p16", "Grace", "Lee", "1987-07-07", "+1 617 555 0116", "mehta"),
     ("p17", "Arjun", "Patel", "1991-11-23", "+1 617 555 0117", "carter"),
     ("p18", "Olivia", "Davis", "1979-09-15", "+1 617 555 0118", "alvarez"),
+    ("p20", "Noah", "Kim", "2019-03-03", "+1 617 555 0120", "alvarez"),  # a child: only Dr. Alvarez sees under-18s
 ]
 
 
@@ -106,6 +115,13 @@ def main() -> None:
     for key, given, family in DOCTORS:
         entries.append(put("Practitioner", f"dr-{key}", {
             "name": [{"given": [given], "family": family, "prefix": ["Dr."]}],
+        }))
+        spec, vtypes, lo, hi = ROLES[key]
+        entries.append(put("PractitionerRole", f"role-{key}", {
+            "active": True, "practitioner": {"reference": f"Practitioner/dr-{key}"},
+            "specialty": [{"text": spec}],
+            "extension": [{"url": f"{EXT}/visit-type", "valueString": v} for v in vtypes]
+                         + [{"url": f"{EXT}/min-age", "valueInteger": lo}, {"url": f"{EXT}/max-age", "valueInteger": hi}],
         }))
         entries.append(put("Schedule", f"sched-{key}", {
             "active": True, "actor": [{"reference": f"Practitioner/dr-{key}"}],

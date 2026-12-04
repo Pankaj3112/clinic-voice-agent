@@ -162,11 +162,12 @@ class Receptionist:
         turns = (ctx or {}).get("caller_said")
         if config.GROUNDING_CHECK and turns is not None:
             if not grounding.said_date(" ".join(turns), dob):
-                return {"status": "not_said", "message": "The caller hasn't said this date of birth. Ask them for "
-                                                         "it, and pass only what they say."}
+                return {"status": "not_said", "message": "The caller hasn't said this date of birth. Don't call "
+                        "find_patient again until they have: ask them for it, then pass exactly what they say."}
             if phone and not grounding.said_phone(turns, phone):
-                return {"status": "not_said", "message": "The caller hasn't said this phone number. Ask them for "
-                                                         "the phone number on their file, and pass only what they say."}
+                # The phone only matters when two patients match; an unsaid one is dropped, not refused (a refusal
+                # made the model invent a "two patients match" story to justify asking, eval Fri 4 Dec).
+                phone = None
 
         candidates = await self.ehr.patients_by_birth_date(dob.isoformat())
         scored = sorted(((name_score(name, p.first_name, p.last_name), p) for p in candidates), key=lambda x: -x[0])
@@ -218,16 +219,57 @@ class Receptionist:
         idx = sorted({round(i * (len(slots) - 1) / (n - 1)) for i in range(n)})
         return [slots[i] for i in idx]
 
+    async def doctors_block(self) -> str:
+        """The clinic's doctors and what they do, read from the EHR at call start (goes into the prompt)."""
+        docs, roles = await self.ehr.practitioners(), await self.ehr.roles()
+        lines = [f"- {docs.get(pid, pid)}: {r['specialty']}. Visit types: {', '.join(r['visit_types'])}."
+                 + (" Adults only." if r["min_age"] >= 18 else " All ages.") for pid, r in roles.items()]
+        vt = "\n".join(f"- {k}: {v}" for k, v in config.VISIT_TYPES.items())
+        return "Doctors at this clinic (from the EHR):\n" + "\n".join(lines) + "\n\nVisit types (pass one as visit_type):\n" + vt
+
+    def _emergency(self, call_id: str) -> bool:
+        return any(t["call_id"] == call_id and t["kind"] == "emergency" for t in self.store.tasks(200))
+
+    async def red_flag(self, call_id: str, text: str, flags: list[str]) -> dict:
+        """Called by the worker's code (not the model) when a caller turn matches the clinic's red-flag list.
+        Creates the urgent task itself, so on-call staff are alerted even if the model does nothing."""
+        if self._emergency(call_id):
+            return {"status": "already_flagged"}
+        v = self._verified(call_id)
+        tid = self.store.add_task(call_id, "emergency", "red flag: " + ", ".join(flags),
+                                  f"Caller said: \"{text[:200]}\"", v[0] if v else None)
+        return {"status": "flagged", "flags": flags, "task_id": tid}
+
     async def find_slots(self, call_id: str, from_date: str, to_date: str | None = None, part_of_day: str = "any",
-                         doctor: str | None = None, same_as: str | None = None) -> dict:
+                         doctor: str | None = None, same_as: str | None = None, visit_type: str | None = None) -> dict:
         if not (v := self._verified(call_id)):
             return {"status": "not_verified", "message": "Verify the caller first (name and date of birth)."}
+        if self._emergency(call_id):
+            return {"status": "blocked_safety", "message": "This call is on the emergency path. Don't book. Follow "
+                    f"the emergency script: call {config.EMERGENCY_NUMBER} if it's happening now; on-call staff will call back."}
         try:
             start, end = timeutil.window(from_date, to_date, part_of_day)
         except ValueError:
             return {"status": "bad_input", "message": "Dates must be copied from the calendar as YYYY-MM-DD."}
-        visit_type = "appointment"
+        wanted_type = (visit_type or "").strip().lower() or None
+        if wanted_type and wanted_type not in config.VISIT_TYPES:
+            return {"status": "bad_input", "message": f"visit_type must be one of: {', '.join(config.VISIT_TYPES)}."}
+        visit_type = wanted_type or "appointment"
         practitioner_id = None
+        eligible: set[str] | None = None  # doctors who offer this visit type and see this patient's age
+        if wanted_type and not same_as:
+            roles = await self.ehr.roles()
+            try:
+                dob = date.fromisoformat(await self.ehr.birth_date(v[0]))
+                t = timeutil.now().date()
+                age = t.year - dob.year - ((t.month, t.day) < (dob.month, dob.day))
+            except Exception:
+                age = None
+            eligible = {pid for pid, r in roles.items() if wanted_type in r["visit_types"]
+                        and (age is None or r["min_age"] <= age <= r["max_age"])}
+            if not eligible:
+                return {"status": "none", "message": f"No doctor here offers a {wanted_type} for this patient. "
+                                                     "Offer a transfer to the front desk (handoff)."}
         if same_as:
             a = self.store.label(call_id, same_as)
             if not a or a["kind"] != "appointment":
@@ -240,12 +282,17 @@ class Receptionist:
             if not hit:
                 return {"status": "bad_input", "message": f"No doctor called {doctor}. Doctors: {', '.join(docs.values())}."}
             practitioner_id = hit[0]
+            if eligible is not None and practitioner_id not in eligible:
+                docs = await self.ehr.practitioners()
+                return {"status": "wrong_doctor", "message": f"{docs[practitioner_id]} doesn't do a {wanted_type} for "
+                        f"this patient. Doctors who do: {', '.join(docs[p] for p in eligible)}. Ask which they'd like."}
         earliest = timeutil.earliest_bookable()
         horizon = timeutil.now() + timedelta(days=config.BOOKING_HORIZON_DAYS)
         q_start, q_end = max(start, earliest), min(end, horizon)
 
         def ok(s: Slot) -> bool:
-            return timeutil.is_open_day(s.start.date()) and s.start >= earliest
+            return (timeutil.is_open_day(s.start.date()) and s.start >= earliest
+                    and (eligible is None or s.practitioner_id in eligible))
 
         slots = [s for s in await self.ehr.free_slots(q_start, q_end, practitioner_id) if ok(s)] if q_start < q_end else []
         none_in_window = not slots
@@ -304,6 +351,9 @@ class Receptionist:
     async def book(self, call_id: str, slot: str, ctx: dict) -> dict:
         if not (v := self._verified(call_id)):
             return {"status": "not_verified", "message": "Verify the caller first."}
+        if self._emergency(call_id):
+            return {"status": "blocked_safety", "message": "This call is on the emergency path; nothing can be booked. "
+                    "Follow the emergency script."}
         s = self.store.label(call_id, slot)
         if not s or s["kind"] != "slot":
             return {"status": "bad_input", "message": f"{slot} was not offered on this call. Use find_slots first."}
@@ -348,6 +398,9 @@ class Receptionist:
     async def reschedule(self, call_id: str, appointment: str, slot: str, ctx: dict) -> dict:
         if not (v := self._verified(call_id)):
             return {"status": "not_verified", "message": "Verify the caller first."}
+        if self._emergency(call_id):
+            return {"status": "blocked_safety", "message": "This call is on the emergency path; nothing can be booked. "
+                    "Follow the emergency script."}
         a = self.store.label(call_id, appointment)
         s = self.store.label(call_id, slot)
         if not a or a["kind"] != "appointment":
@@ -388,7 +441,8 @@ class Receptionist:
         v = self._verified(call_id)
         is_open = clinic_open()
         kind = "emergency" if emergency else ("transfer" if is_open else "callback")
-        tid = self.store.add_task(call_id, kind, reason, summary, v[0] if v else None)
+        existing = [t for t in self.store.tasks(200) if t["call_id"] == call_id and t["kind"] == "emergency"]
+        tid = existing[0]["id"] if (emergency and existing) else self.store.add_task(call_id, kind, reason, summary, v[0] if v else None)
         if emergency:
             return {"status": "emergency", "task_id": tid,
                     "message": f"Tell the caller: if this is an emergency, hang up and call {config.EMERGENCY_NUMBER} now. "

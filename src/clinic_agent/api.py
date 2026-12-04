@@ -32,7 +32,8 @@ app = FastAPI(title="clinic-voice-agent", docs_url="/docs", redoc_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 # Tools the LLM may call. Write tools get `ctx` (the read-back and the caller's reply) from the worker's code.
-TOOLS = {"find_patient", "get_appointments", "find_slots", "book", "cancel", "reschedule", "handoff"}
+TOOLS = {"find_patient", "get_appointments", "find_slots", "book", "cancel", "reschedule", "handoff",
+         "red_flag"}  # red_flag is called by the worker's code, never offered to the model
 WRITES = {"book", "cancel", "reschedule"}
 
 
@@ -49,7 +50,12 @@ class CallStart(BaseModel):
 async def start_call(body: CallStart) -> dict:
     call_id = body.call_id or "call-" + secrets.token_hex(4)
     store.start_call(call_id)
-    return {"call_id": call_id, "calendar": timeutil.calendar_block(), "clinic": config.CLINIC_NAME,
+    try:
+        doctors = await desk.doctors_block()
+    except EHRError:
+        doctors = ""
+    return {"call_id": call_id, "calendar": timeutil.calendar_block() + ("\n\n" + doctors if doctors else ""),
+            "clinic": config.CLINIC_NAME,
             "clinic_open": clinic_open()}
 
 

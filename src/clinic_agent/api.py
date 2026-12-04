@@ -92,6 +92,9 @@ async def add_transcript(call_id: str, body: dict) -> dict:
 
 
 # ---- dashboard data ---------------------------------------------------------------------------
+_names: dict | None = None
+
+
 @app.get("/api/dashboard")
 async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
     call_id = call_id or store.latest_call()
@@ -108,12 +111,22 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
                                                    "status": "booked", "_count": 200})
     except EHRError:
         r, appts = [], []
+    # Staff view: show who each booking is for (first name + last initial), like a front-desk calendar.
+    global _names
+    if _names is None:
+        try:
+            _names = {p["id"]: " ".join(filter(None, [" ".join((p.get("name") or [{}])[0].get("given", [])),
+                                                       ((p.get("name") or [{}])[0].get("family", "") or "")[:1] + "."]))
+                      for p in await ehr._search("/Patient", {"_count": 200})}
+        except EHRError:
+            _names = {}
     by_slot = {}
     for a in appts:
         pid = next((x["actor"]["reference"].split("/")[1] for x in a.get("participant", [])
                     if x["actor"]["reference"].startswith("Patient/")), "")
         for s in a.get("slot", []):
-            by_slot[s["reference"].split("/")[1]] = {"patient": pid, "id": a["id"], "type": (a.get("appointmentType") or {}).get("text", "")}
+            by_slot[s["reference"].split("/")[1]] = {"patient": pid, "name": (_names or {}).get(pid, ""), "id": a["id"],
+                                                     "type": (a.get("appointmentType") or {}).get("text", "")}
     log = store.audit_log(call_id, 50) if call_id else []
     mine = {a["result"].get("appointment_id") for a in log if a["result"].get("appointment_id")}
     cols: dict[str, list] = {name: [] for name in docs.values()}
@@ -125,6 +138,7 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
                                          "mine": (by_slot.get(s["id"]) or {}).get("id") in mine})
     return {
         "day": d.isoformat(), "day_label": f"{d:%A %-d %B}", "call_id": call_id,
+        "call_started": (store.call(call_id) or {}).get("started_at") if call_id else None,
         "calendar": cols,
         "log": log,
         "transcript": store.transcript(call_id) if call_id else [],

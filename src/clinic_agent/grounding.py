@@ -46,10 +46,15 @@ def numbers(text: str) -> set[int]:
             t = toks[i]
             if t in TENS:
                 v = TENS[t]
-                if i + 1 < len(toks) and (u := _small(toks[i + 1])) is not None and 0 < u < 10:
+                ordinal = t.endswith("ieth")
+                if not ordinal and i + 1 < len(toks) and (u := _small(toks[i + 1])) is not None and 0 < u < 10:
                     v += u
                     i += 1
+                    ordinal = toks[i] in ORDINALS
                 groups.append(v)
+                if ordinal and not big:  # "thirtieth" / "twenty first" ends a number
+                    i += 1
+                    break
             elif (v := _small(t)) is not None:
                 groups.append(v)
                 if t in ORDINALS and not big:  # an ordinal ends a number ("fourth" | "two thousand one")
@@ -67,8 +72,9 @@ def numbers(text: str) -> set[int]:
             i += 1
         if big:
             out.add(total + sum(groups))
-        elif len(groups) == 2 and 10 <= groups[0] <= 20 and groups[1] >= 10:
-            out.add(groups[0] * 100 + groups[1])  # "nineteen eighty five"
+        for a, b in zip(groups, groups[1:]):
+            if 10 <= a <= 20 and b >= 10:
+                out.add(a * 100 + b)  # "nineteen eighty five"
         out.update(groups)
         if not groups and not big:
             i += 1

@@ -3,175 +3,435 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clinic Voice Receptionist</title>
+<title>Nora · Clinic Receptionist</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
 <style>
 :root {
-  --bg: #f6f7f9; --panel: #fff; --ink: #1b1f24; --muted: #667085; --line: #e4e7ec;
-  --free: #ecfdf3; --free-ink: #067647; --busy: #f2f4f7; --busy-ink: #475467;
-  --new: #fff4e5; --new-ink: #b54708; --accent: #2a5bd7; --bad: #b42318; --ok: #067647;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0f1115; --panel: #171a21; --ink: #e6e8ec; --muted: #98a2b3; --line: #2a2f3a;
-    --free: #0d2a1c; --free-ink: #6ce9a6; --busy: #20242d; --busy-ink: #98a2b3;
-    --new: #3a2410; --new-ink: #fdb022; --accent: #7aa2ff; --bad: #f97066; --ok: #6ce9a6; }
+  color-scheme: light;
+  --cobalt: #1340b0; --cobalt-deep: #0c2f8a; --cobalt-ink: #0d1f5c;
+  --cream: #efe3cb; --paper: #f7efdf; --sand: #e6d6b8;
+  --line: rgba(19, 64, 176, .18); --line-strong: rgba(19, 64, 176, .35);
+  --ink: #0d1f5c; --muted: #5a6690; --brick: #b4432f; --amber: #a86a12;
+  --sans: "Instrument Sans", system-ui, -apple-system, Segoe UI, sans-serif;
+  --serif: "Instrument Serif", Georgia, serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
-header { padding: 14px 20px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
-header h1 { font-size: 16px; margin: 0; }
-header .sub { color: var(--muted); font-size: 13px; }
-main { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(420px, 1.6fr); gap: 16px; padding: 16px; }
-@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
-.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
-button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
-button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.state { font-size: 12px; color: var(--muted); }
-#msgs { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; }
-.msg { padding: 8px 10px; border-radius: 8px; max-width: 92%; }
-.msg.agent { background: var(--busy); align-self: flex-start; }
-.msg.user { background: var(--free); align-self: flex-end; }
-.msg .who { font-size: 11px; color: var(--muted); }
-.cal { display: grid; gap: 8px; }
-.cal .col h3 { font-size: 13px; margin: 0 0 6px; }
-.slot { font-size: 12px; padding: 3px 6px; border-radius: 5px; margin-bottom: 3px; display: flex; justify-content: space-between; gap: 6px; transition: background .4s; }
-.slot.free { background: var(--free); color: var(--free-ink); }
-.slot.busy { background: var(--busy); color: var(--busy-ink); }
-.slot.mine { background: var(--new); color: var(--new-ink); font-weight: 600; }
-#log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow: auto; }
-#log li { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
-#log .tool { font-family: ui-monospace, Menlo, monospace; font-weight: 600; }
-#log .st { float: right; font-family: ui-monospace, monospace; }
-#log .st.good { color: var(--ok); } #log .st.bad { color: var(--bad); }
-#log .args, #log .res { color: var(--muted); font-family: ui-monospace, monospace; word-break: break-word; }
-.right { display: flex; flex-direction: column; gap: 16px; }
-.muted { color: var(--muted); }
-#tasks li { font-size: 12px; }
+html, body { margin: 0; }
+body { background: var(--cream); color: var(--ink); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0; background: var(--grain); opacity: .18; pointer-events: none; mix-blend-mode: multiply; z-index: 0; }
+.serif { font-family: var(--serif); font-weight: 400; }
+em.serif { font-style: italic; }
+
+/* ---------- top bar ---------- */
+.top { position: relative; z-index: 1; background: var(--cobalt); color: var(--paper); overflow: hidden; }
+.top::after { content: ""; position: absolute; inset: 0; background: var(--grain); opacity: .35; mix-blend-mode: soft-light; pointer-events: none; }
+.top-inner { position: relative; z-index: 1; max-width: 1440px; margin: 0 auto; padding: 14px 24px 18px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 500; letter-spacing: -.01em; }
+.mark { width: 26px; height: 26px; border-radius: 7px; background: var(--paper); display: grid; place-items: center; }
+.mark svg { width: 16px; height: 16px; }
+.top h1 { margin: 0; font-size: clamp(22px, 2.4vw, 30px); line-height: 1.15; font-weight: 400; letter-spacing: -.02em; flex: 1 1 auto; text-align: center; }
+.top h1 .serif { font-size: 1.12em; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { font-size: 12px; padding: 5px 11px; border-radius: 999px; border: 1px solid rgba(247, 239, 223, .35); color: var(--paper); white-space: nowrap; }
+.chip b { font-weight: 600; }
+
+/* ---------- layout ---------- */
+main { position: relative; z-index: 1; max-width: 1440px; margin: 0 auto; padding: 20px 24px 32px; display: grid; grid-template-columns: minmax(340px, 420px) 1fr; gap: 20px; align-items: start; }
+@media (max-width: 1000px) { main { grid-template-columns: 1fr; padding: 16px; } .top-inner { padding: 12px 16px 16px; } }
+.right { display: grid; gap: 20px; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "cal steps" "inbox steps"; grid-template-rows: auto 1fr; align-items: start; }
+.right > .cal-panel { grid-area: cal; } .right > .steps-panel { grid-area: steps; position: sticky; top: 16px; } .right > .inbox-panel { grid-area: inbox; }
+@media (max-width: 1300px) { .right { grid-template-columns: 1fr; grid-template-areas: "steps" "cal" "inbox"; } .right > .steps-panel { position: static; } }
+.panel { background: var(--paper); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; min-width: 0; }
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.panel h2 { margin: 0; font-size: 22px; font-weight: 400; letter-spacing: -.01em; }
+.panel h2 .serif { font-size: 1.1em; }
+.hint { color: var(--muted); font-size: 12.5px; }
+
+/* ---------- call card ---------- */
+.call { position: sticky; top: 16px; background: var(--cobalt); color: var(--paper); border-radius: 22px; padding: 18px; overflow: hidden; box-shadow: 0 18px 40px -24px rgba(12, 47, 138, .7); }
+.call::after { content: ""; position: absolute; inset: 0; background: var(--grain); opacity: .3; mix-blend-mode: soft-light; pointer-events: none; }
+.call > * { position: relative; z-index: 1; }
+.call-head { display: flex; align-items: center; gap: 10px; background: var(--paper); color: var(--ink); border-radius: 14px; padding: 10px 12px; }
+.avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--cobalt); color: var(--paper); display: grid; place-items: center; font-family: var(--serif); font-size: 20px; }
+.who-name { font-weight: 600; line-height: 1.2; }
+.who-sub { font-size: 12px; color: var(--muted); }
+.status { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: var(--cream); color: var(--ink); text-transform: capitalize; }
+.status i { width: 7px; height: 7px; border-radius: 50%; background: #9aa3c0; }
+.status.live i { background: #2fa36b; box-shadow: 0 0 0 3px rgba(47, 163, 107, .2); }
+.status.err i { background: var(--brick); }
+
+.stage { display: grid; place-items: center; padding: 22px 0 8px; }
+.orb { position: relative; width: 210px; height: 210px; border-radius: 50%; display: grid; place-items: center; }
+.ring { position: absolute; border-radius: 50%; border: 2px dotted rgba(239, 227, 203, .55); animation: spin 40s linear infinite; }
+.ring:nth-child(1) { inset: 0; border-width: 3px; opacity: .45; }
+.ring:nth-child(2) { inset: 18px; animation-direction: reverse; animation-duration: 32s; opacity: .6; }
+.ring:nth-child(3) { inset: 36px; border-style: dashed; animation-duration: 24s; opacity: .7; }
+.ring:nth-child(4) { inset: 54px; border-width: 3px; animation-direction: reverse; animation-duration: 18s; opacity: .85; }
+.core { position: relative; width: 84px; height: 84px; border-radius: 50%; background: var(--paper); color: var(--cobalt); display: grid; place-items: center; transition: transform .3s; }
+.core svg { width: 30px; height: 30px; }
+.orb.listening .core { animation: breathe 2.4s ease-in-out infinite; }
+.orb.thinking .ring { animation-duration: 6s; }
+.orb.speaking .core { animation: talk .5s ease-in-out infinite alternate; }
+.orb.speaking .ring:nth-child(4), .orb.speaking .ring:nth-child(3) { border-color: var(--paper); }
+.orb.idle .ring { animation-play-state: paused; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes breathe { 50% { transform: scale(1.06); } }
+@keyframes talk { from { transform: scale(1); } to { transform: scale(1.12); } }
+.stage-label { margin-top: 12px; font-family: var(--serif); font-size: 24px; letter-spacing: -.01em; }
+.stage-sub { font-size: 12.5px; opacity: .75; min-height: 18px; font-variant-numeric: tabular-nums; }
+
+.actions { display: flex; gap: 8px; justify-content: center; margin: 10px 0 14px; }
+.btn { font: 500 14px var(--sans); padding: 10px 20px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; transition: transform .1s, background .2s; }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .55; cursor: default; }
+.btn.cream { background: var(--paper); color: var(--cobalt-deep); }
+.btn.cream:hover:not(:disabled) { background: #fff8ea; }
+.btn.ghost { background: transparent; color: var(--paper); border-color: rgba(247, 239, 223, .45); }
+.btn.ghost:hover { background: rgba(247, 239, 223, .1); }
+.btn.end { background: var(--brick); color: #fff; }
+.btn.small { padding: 6px 12px; font-size: 13px; border-radius: 9px; }
+.btn.line { background: transparent; color: var(--cobalt); border-color: var(--line-strong); }
+.btn.line:hover { background: rgba(19, 64, 176, .06); }
+.btn.line.on { background: var(--cobalt); color: var(--paper); border-color: var(--cobalt); }
+
+.try { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 14px; }
+.try span { font-size: 12px; padding: 5px 10px; border-radius: 999px; background: rgba(247, 239, 223, .14); border: 1px solid rgba(247, 239, 223, .25); }
+.try-title { text-align: center; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; opacity: .7; margin-bottom: 6px; }
+
+.convo { background: var(--paper); color: var(--ink); border-radius: 14px; padding: 12px; min-height: 140px; max-height: min(42vh, 420px); overflow: auto; display: flex; flex-direction: column; gap: 8px; scroll-behavior: smooth; }
+.convo:empty::before { content: "The conversation appears here, live."; color: var(--muted); font-size: 13px; margin: auto; }
+.msg { max-width: 88%; padding: 8px 11px; border-radius: 12px; font-size: 13.5px; line-height: 1.45; }
+.msg .w { display: block; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; opacity: .6; margin-bottom: 2px; }
+.msg.agent { align-self: flex-start; background: var(--cream); border-bottom-left-radius: 4px; }
+.msg.user { align-self: flex-end; background: var(--cobalt); color: var(--paper); border-bottom-right-radius: 4px; }
+
+/* ---------- calendar ---------- */
+.daynav { display: flex; align-items: center; gap: 6px; }
+.daynav .label { min-width: 132px; text-align: center; font-weight: 500; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 10px; border-radius: 3px; display: inline-block; }
+.cal { display: grid; gap: 3px 6px; overflow-x: auto; }
+.cal .doc { font-weight: 600; font-size: 13px; padding: 0 2px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.cal .doc small { display: block; font-weight: 400; color: var(--muted); font-size: 11.5px; }
+.cal .t { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 3px; }
+.cell { height: 24px; border-radius: 7px; font-size: 11.5px; display: flex; align-items: center; padding: 0 9px; gap: 6px; white-space: nowrap; overflow: hidden; }
+.cell.free { border: 1px dashed var(--line-strong); color: var(--muted); }
+.cell.busy { background: rgba(19, 64, 176, .12); color: var(--cobalt-ink); }
+.cell.mine { background: var(--cobalt); color: var(--paper); font-weight: 600; }
+.cell.freed { background: repeating-linear-gradient(135deg, rgba(180, 67, 47, .1) 0 6px, transparent 6px 12px); border: 1px dashed rgba(180, 67, 47, .5); color: var(--brick); font-weight: 500; }
+.cell.none { background: transparent; }
+.cell.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { 0% { box-shadow: 0 0 0 0 rgba(19, 64, 176, .55); transform: scale(1.04); } 100% { box-shadow: 0 0 0 10px rgba(19, 64, 176, 0); transform: scale(1); } }
+
+/* ---------- timeline ---------- */
+.steps { list-style: none; margin: 0; padding: 0 4px 0 0; position: relative; max-height: calc(100vh - 150px); overflow: auto; }
+@media (max-width: 1300px) { .steps { max-height: 70vh; } }
+.steps:empty::before { content: "Every lookup, blocked write and change in the EHR shows up here as Nora works."; color: var(--muted); font-size: 13px; }
+.step { position: relative; padding: 0 0 14px 30px; }
+.step::before { content: ""; position: absolute; left: 9px; top: 22px; bottom: 0; width: 1px; background: var(--line); }
+.step:last-child::before { display: none; }
+.dot { position: absolute; left: 0; top: 2px; width: 19px; height: 19px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+.dot.ok { background: var(--cobalt); color: var(--paper); }
+.dot.guard { background: var(--paper); border: 2px solid var(--amber); color: var(--amber); }
+.dot.bad { background: var(--brick); color: #fff; }
+.dot.info { background: var(--sand); color: var(--cobalt-ink); }
+.step-title { font-weight: 600; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.step-title .ms { margin-left: auto; font: 11.5px var(--mono); color: var(--muted); font-weight: 400; }
+.tag { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; padding: 2px 7px; border-radius: 999px; }
+.tag.code { background: rgba(168, 106, 18, .12); color: var(--amber); }
+.tag.write { background: rgba(19, 64, 176, .1); color: var(--cobalt); }
+.tag.ehr { background: var(--cobalt); color: var(--paper); }
+.step-body { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.step-body b { color: var(--ink); font-weight: 500; }
+.pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--cobalt-ink); }
+.quote { margin-top: 6px; padding: 6px 10px; border-left: 2px solid var(--line-strong); font-size: 12.5px; color: var(--ink); }
+.quote .q { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+details { margin-top: 4px; }
+summary { cursor: pointer; font-size: 11.5px; color: var(--muted); list-style: none; display: inline-block; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "▸ "; }
+details[open] summary::before { content: "▾ "; }
+pre { margin: 6px 0 0; padding: 8px 10px; background: var(--cream); border-radius: 8px; font: 11.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--cobalt-ink); }
+
+.inbox { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.inbox:empty::before { content: "Nothing for the front desk from this call."; color: var(--muted); font-size: 13px; }
+.inbox li { border: 1px solid var(--line); border-radius: 12px; padding: 9px 11px; background: rgba(239, 227, 203, .45); }
+.inbox .k { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--cobalt); }
+.inbox .k.emergency { color: var(--brick); }
+.inbox .r { font-weight: 500; font-size: 13px; }
+.inbox .s { font-size: 12.5px; color: var(--muted); }
+.panel-sub { margin-top: -8px; margin-bottom: 14px; }
 </style>
 </head>
 <body>
-<header>
-  <div>
-    <h1>Lakeside Family Clinic · voice receptionist</h1>
-    <div class="sub">Fake patients on a local FHIR server. Every tool call, and what it did in the EHR, shows up live.</div>
+<header class="top">
+  <div class="top-inner">
+    <div class="brand">
+      <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#1340b0" stroke-width="2.6" stroke-linecap="round"><path d="M4 12h3l2-6 4 12 2-6h5"/></svg></span>
+      Lakeside Family Clinic
+    </div>
+    <h1>Nora <em class="serif">books, moves</em> &amp; <em class="serif">cancels</em>, right in the EHR</h1>
+    <div class="chips">
+      <span class="chip"><b>Demo</b> · fake patients</span>
+      <span class="chip">FHIR R4 · HAPI</span>
+      <span class="chip">Writes need a read-back + yes</span>
+    </div>
   </div>
 </header>
+
 <main>
-  <section class="card">
-    <h2>Call</h2>
-    <div class="row">
-      <button class="primary" id="startBtn">Start call</button>
-      <button id="endBtn" hidden>End call</button>
-      <span class="state" id="state">idle</span>
+  <!-- call -->
+  <aside class="call" aria-label="Call">
+    <div class="call-head">
+      <div class="avatar">N</div>
+      <div><div class="who-name">Nora</div><div class="who-sub">AI receptionist · voice</div></div>
+      <span class="status" id="status"><i></i><span id="statusText">ready</span></span>
     </div>
-    <p class="muted" style="font-size:12px">Try: "Hi, I'm Elena Novak, born March 14th 1990. Can I move my appointment?"</p>
-    <div id="msgs"></div>
-  </section>
-  <section class="right">
-    <div class="card">
-      <div class="row" style="justify-content:space-between">
-        <h2 id="dayLabel">Calendar</h2>
-        <div class="row"><button id="prev">‹</button><button id="next">›</button></div>
+    <div class="stage">
+      <div class="orb idle" id="orb">
+        <span class="ring"></span><span class="ring"></span><span class="ring"></span><span class="ring"></span>
+        <div class="core"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
       </div>
+      <div class="stage-label" id="stageLabel">Call the clinic</div>
+      <div class="stage-sub" id="stageSub">Uses your microphone. Headphones help.</div>
+    </div>
+    <div class="actions">
+      <button class="btn cream" id="startBtn">Start call</button>
+      <button class="btn end" id="endBtn" hidden>End call</button>
+    </div>
+    <div class="try-title">Try saying</div>
+    <div class="try">
+      <span>"I'm Elena Novak, born March 14th 1990"</span>
+      <span>"Can I move my appointment?"</span>
+      <span>"Anything Tuesday afternoon?"</span>
+      <span>"Cancel it instead"</span>
+    </div>
+    <div class="convo" id="convo" aria-live="polite"></div>
+  </aside>
+
+  <div class="right">
+    <!-- calendar -->
+    <section class="panel cal-panel">
+      <div class="panel-head">
+        <h2><em class="serif">The</em> calendar</h2>
+        <div class="daynav">
+          <button class="btn line small" id="prev" aria-label="Previous day">‹</button>
+          <span class="label" id="dayLabel">…</span>
+          <button class="btn line small" id="next" aria-label="Next day">›</button>
+          <button class="btn line small on" id="follow" title="Jump to the day the agent changes">Follow call</button>
+        </div>
+      </div>
+      <div class="hint panel-sub">Read live from the FHIR server, the same data the agent's tools use.</div>
       <div class="cal" id="cal"></div>
-    </div>
-    <div class="card">
-      <h2>Tool log <span class="muted" id="callId"></span></h2>
-      <ul id="log"></ul>
-    </div>
-    <div class="card">
-      <h2>Front-desk tasks (handoffs)</h2>
-      <ul id="tasks" class="muted"></ul>
-    </div>
-  </section>
+      <div class="legend">
+        <span><i class="sw" style="border:1px dashed var(--line-strong)"></i>free</span>
+        <span><i class="sw" style="background:rgba(19,64,176,.12)"></i>booked</span>
+        <span><i class="sw" style="background:var(--cobalt)"></i>booked on this call</span>
+        <span><i class="sw" style="border:1px dashed rgba(180,67,47,.5);background:rgba(180,67,47,.1)"></i>freed on this call</span>
+      </div>
+    </section>
+
+      <!-- timeline -->
+      <section class="panel steps-panel">
+        <div class="panel-head">
+          <h2><em class="serif">What</em> Nora did</h2>
+          <span class="hint" id="callId"></span>
+        </div>
+        <div class="hint panel-sub">Every tool call, in order. <span style="color:var(--amber)">●</span> code checks that stopped the model, <span style="color:var(--cobalt)">●</span> changes written to the EHR.</div>
+        <ol class="steps" id="steps"></ol>
+      </section>
+      <!-- tasks -->
+      <section class="panel inbox-panel">
+        <div class="panel-head"><h2><em class="serif">Front desk</em> inbox</h2></div>
+        <div class="hint panel-sub">Handoffs, callbacks and anything the agent couldn't finish.</div>
+        <ul class="inbox" id="inbox"></ul>
+        <div class="hint" id="inboxMore" style="margin-top:10px"></div>
+      </section>
+  </div>
 </main>
+
 <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.23.0/dist/livekit-client.umd.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 let callId = params.get('call') || null;
 let day = params.get('day') || null;
-let room = null;
+let follow = !day;
+let room = null, t0 = null, timer = null;
+let lastDay = null, lastWriteId = null, prevCells = {};
 
-function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hm = (iso) => iso ? iso.slice(11, 16) : '';
+const dayOf = (iso) => iso ? iso.slice(0, 10) : '';
 
+/* ---------- day navigation ---------- */
 function shiftDay(cur, n) {
   const d = new Date(cur + 'T12:00:00'); d.setDate(d.getDate() + n);
   while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + (n >= 0 ? 1 : -1));
   return d.toISOString().slice(0, 10);
 }
+function setFollow(on) { follow = on; $('follow').classList.toggle('on', on); }
+$('prev').onclick = () => { setFollow(false); day = shiftDay(lastDay, -1); refresh(); };
+$('next').onclick = () => { setFollow(false); day = shiftDay(lastDay, 1); refresh(); };
+$('follow').onclick = () => { setFollow(!follow); if (follow) { lastWriteId = null; day = null; } refresh(); };
 
-let lastDay = null;
-$('prev').onclick = () => { day = shiftDay(lastDay, -1); refresh(); };
-$('next').onclick = () => { day = shiftDay(lastDay, 1); refresh(); };
-
-function renderCalendar(data) {
+/* ---------- calendar ---------- */
+function renderCalendar(data, freed) {
   lastDay = data.day;
   $('dayLabel').textContent = data.day_label;
-  const cols = Object.entries(data.calendar);
-  $('cal').style.gridTemplateColumns = `repeat(${cols.length}, 1fr)`;
-  $('cal').innerHTML = cols.map(([doc, slots]) => `<div class="col"><h3>${esc(doc)}</h3>${
-    slots.map(s => {
-      const mine = s.mine;
-      const cls = mine ? 'mine' : s.status === 'free' ? 'free' : 'busy';
-      const who = s.appt ? (mine ? 'booked now' : 'booked') : s.status === 'free' ? 'free' : s.status;
-      return `<div class="slot ${cls}"><span>${s.time}</span><span>${who}</span></div>`;
-    }).join('')}</div>`).join('');
+  const docs = Object.keys(data.calendar);
+  const times = [...new Set(docs.flatMap(d => data.calendar[d].map(s => s.time)))].sort();
+  const cal = $('cal');
+  cal.style.gridTemplateColumns = `44px repeat(${docs.length}, minmax(96px, 1fr))`;
+  let html = '<div></div>' + docs.map(d => `<div class="doc">${esc(d)}<small>${data.calendar[d].filter(s => s.status === 'free').length} free</small></div>`).join('');
+  const next = {};
+  for (const t of times) {
+    html += `<div class="t">${t}</div>`;
+    for (const d of docs) {
+      const s = data.calendar[d].find(x => x.time === t);
+      const key = `${data.day}|${d}|${t}`;
+      let cls = 'none', label = '';
+      if (s) {
+        if (s.mine) { cls = 'mine'; label = (s.appt?.type || 'booked') + ' · this call'; }
+        else if (s.status !== 'free') { cls = 'busy'; label = s.appt?.type || 'booked'; }
+        else if (freed.has(`${data.day}|${d}|${t}`)) { cls = 'freed'; label = 'freed · this call'; }
+        else { cls = 'free'; label = 'free'; }
+      }
+      next[key] = cls;
+      const changed = prevCells[key] && prevCells[key] !== cls;
+      html += `<div class="cell ${cls}${changed ? ' flash' : ''}">${esc(label)}</div>`;
+    }
+  }
+  prevCells = next;
+  cal.innerHTML = html;
 }
 
-const GOOD = new Set(['verified', 'already_verified', 'ok', 'booked', 'cancelled', 'rescheduled', 'transferring', 'callback']);
-function renderLog(data) {
-  $('callId').textContent = data.call_id ? `· ${data.call_id}` : '';
-  $('log').innerHTML = data.log.map(a => {
-    const args = {...a.args}; const conf = args.confirmation; const cls = args.classifier;
-    delete args.confirmation; delete args.classifier;
-    const res = {...a.result}; delete res.message;
-    const st = a.status || '';
-    const yes = cls ? ` · yes-check: <b>${esc(cls.verdict)}</b> (${cls.ms} ms)` : (conf ? ' · yes-check' : '');
-    return `<li><span class="tool">${esc(a.tool)}</span> <span class="st ${GOOD.has(st) ? 'good' : 'bad'}">${esc(st)} · ${a.ms} ms</span>
-      <div class="args">${esc(JSON.stringify(args))}${yes}</div>
-      <div class="res">→ ${esc(JSON.stringify(res)).slice(0, 300)}</div></li>`;
-  }).join('') || '<li class="muted">No tool calls yet.</li>';
-  $('tasks').innerHTML = data.tasks.slice(0, 5).map(t => `<li><b>${esc(t.kind)}</b>: ${esc(t.reason)} — ${esc(t.summary)}</li>`).join('') || '<li>None.</li>';
+/* ---------- timeline: each tool call in plain words ---------- */
+const WRITES = new Set(['book', 'cancel', 'reschedule']);
+function describe(a) {
+  const r = a.result || {}, g = a.args || {}, st = a.status;
+  const yes = g.classifier;
+  const quote = g.confirmation?.readback
+    ? `<div class="quote"><span class="q">Nora said</span><br>${esc(g.confirmation.readback)}<br><span class="q">Caller replied</span><br>${esc(g.confirmation.reply)}</div>` : '';
+  const yesPill = yes ? `<div class="pills"><span class="pill">yes-check: <b>${esc(yes.verdict)}</b> · ${(yes.ms / 1000).toFixed(1)} s</span></div>` : '';
+  switch (`${a.tool}:${st}`) {
+    case 'find_patient:verified': return ['ok', '✓', 'Caller verified', `<b>${esc(r.first_name)}</b>${r.usual_doctor ? ` · usual doctor ${esc(r.usual_doctor)}` : ''} · ${(r.upcoming_appointments || []).length} upcoming appointment(s)`
+      + ((r.upcoming_appointments || []).length ? `<div class="pills">${r.upcoming_appointments.map(x => `<span class="pill">${esc(x.label)} · ${esc(x.when)}</span>`).join('')}</div>` : ''), 'ehr'];
+    case 'find_patient:already_verified': return ['info', '✓', 'Already verified', esc(r.first_name)];
+    case 'find_patient:not_said': return ['guard', '!', 'Blocked a guessed detail', `The agent passed ${g.phone ? `phone <b>${esc(g.phone)}</b>` : `birthday <b>${esc(g.date_of_birth)}</b>`}, but the caller never said it. Nora has to ask.`, 'code'];
+    case 'find_patient:not_found': return ['bad', '×', 'No matching patient', `Tried <b>${esc(g.name)}</b>, born ${esc(g.date_of_birth)}. ${r.attempts_left ?? ''} attempt(s) left. No details read out.`];
+    case 'find_patient:multiple_matches': return ['guard', '?', 'Two patients match', 'Same name and birthday. Nora asks for the phone number on file.', 'code'];
+    case 'find_patient:locked': return ['bad', '×', 'Verification locked', 'Too many failed attempts. Only a handoff is possible now.', 'code'];
+    case 'get_appointments:ok': return ['info', '≡', 'Looked up appointments', (r.upcoming_appointments || []).map(x => `${esc(x.label)} · ${esc(x.when)}`).join('<br>') || 'None upcoming'];
+    case 'find_slots:ok': return ['info', '≡', r.none_in_window ? 'Nothing free then · nearest times' : `Found ${(r.slots || []).length} open time(s)`,
+      `<div class="pills">${(r.slots || []).map(s => `<span class="pill">${esc(s.label)} · ${esc(s.when)} · ${esc(s.doctor)}</span>`).join('')}</div>`];
+    case 'book:booked': return ['ok', '✓', `Booked ${esc(r.when)}`, `with ${esc(r.doctor)} · written to the EHR${quote}${yesPill}`, 'ehr'];
+    case 'cancel:cancelled': return ['ok', '✓', `Cancelled ${esc(r.when)}`, `with ${esc(r.doctor)}${r.late_cancellation ? ' · late cancellation' : ''} · slot freed in the EHR${quote}${yesPill}`, 'ehr'];
+    case 'reschedule:rescheduled': return ['ok', '✓', `Moved to ${esc(r.new?.when)}`, `New one booked first, then <b>${esc(r.old_cancelled)}</b> cancelled${quote}${yesPill}`, 'ehr'];
+    case 'reschedule:partial': return ['bad', '!', 'New time booked, old one not cancelled', 'A task went to the front desk to cancel the old one.', 'ehr'];
+    case 'handoff:emergency': return ['bad', '!', 'Emergency', `Told to call 911; on-call staff alerted. <b>${esc(g.reason)}</b>`];
+    case 'handoff:transferring': return ['info', '→', 'Transferring to the front desk', `${esc(g.reason)} · summary passed on`];
+    case 'handoff:callback': return ['info', '→', 'Callback task for the front desk', `${esc(g.reason)} · clinic closed now`];
+  }
+  if (WRITES.has(a.tool) && st === 'not_confirmed') {
+    const why = r.verdict === 'no_readback' ? 'Nora hadn\'t read this exact change back yet'
+      : yes ? `the caller's reply wasn't a clear yes (${esc(yes.verdict)})` : 'no clear yes from the caller';
+    return ['guard', '!', `Write blocked: ${esc(a.tool)}`, `Nothing changed: ${why}.${quote}${yesPill}`, 'code'];
+  }
+  if (st === 'slot_taken') return ['bad', '×', 'Slot just taken', 'Someone else booked it first. Nora offers alternatives.', 'ehr'];
+  if (st === 'ehr_error') return ['bad', '×', 'EHR not responding', 'Nothing claimed as done; a callback task was created.', 'ehr'];
+  if (st === 'not_verified') return ['guard', '!', `${esc(a.tool)} refused`, 'Caller not verified yet.', 'code'];
+  return ['info', '·', `${esc(a.tool)} · ${esc(st)}`, esc(r.message || '')];
 }
-
+function renderSteps(data) {
+  $('callId').textContent = data.call_id ? data.call_id : '';
+  const log = [...data.log].reverse();
+  const el = $('steps');
+  const grew = log.length !== (el.dataset.n | 0); el.dataset.n = log.length;
+  const html = log.map(a => {
+    const [kind, icon, title, body, tag] = describe(a);
+    const tagHtml = tag === 'code' ? '<span class="tag code">code check</span>' : tag === 'ehr' ? '<span class="tag ehr">EHR</span>' : '';
+    const raw = esc(JSON.stringify({ args: Object.fromEntries(Object.entries(a.args || {}).filter(([k]) => !['confirmation', 'classifier'].includes(k))), result: a.result }, null, 2));
+    return `<li class="step"><span class="dot ${kind}">${icon}</span>
+      <div class="step-title">${title} ${tagHtml}<span class="ms">${esc(a.tool)} · ${a.ms ?? '–'} ms</span></div>
+      <div class="step-body">${body}</div>
+      <details><summary>raw tool call</summary><pre>${raw}</pre></details></li>`;
+  }).join('');
+  if (el.dataset.h === html) return;
+  el.dataset.h = html; el.innerHTML = html;
+  if (grew) el.scrollTop = el.scrollHeight;
+}
+function renderInbox(data) {
+  const mine = data.tasks.filter(t => t.call_id === data.call_id);
+  const older = data.tasks.length - mine.length;
+  $('inboxMore').textContent = older ? `${older} more from earlier calls` : '';
+  $('inbox').innerHTML = mine.map(t => `<li><div class="k ${t.kind === 'emergency' ? 'emergency' : ''}">${esc(t.kind)}</div>
+    <div class="r">${esc(t.reason)}</div><div class="s">${esc(t.summary)}</div></li>`).join('');
+}
 function renderTranscript(data) {
   if (room) return;  // live captions come from LiveKit during a call
-  $('msgs').innerHTML = data.transcript.map(m => `<div class="msg ${m.role === 'user' ? 'user' : 'agent'}"><div class="who">${m.role === 'user' ? 'Caller' : 'Receptionist'}</div>${esc(m.text)}</div>`).join('');
+  const html = data.transcript.map(m => `<div class="msg ${m.role === 'user' ? 'user' : 'agent'}"><span class="w">${m.role === 'user' ? 'Caller' : 'Nora'}</span>${esc(m.text)}</div>`).join('');
+  if ($('convo').dataset.h !== html) { $('convo').innerHTML = html; $('convo').dataset.h = html; $('convo').scrollTop = 1e9; }
 }
 
+/* ---------- poll ---------- */
 async function refresh() {
   const q = new URLSearchParams();
   if (callId) q.set('call_id', callId);
-  if (day) q.set('day', day);
   try {
-    const data = await (await fetch('/api/dashboard?' + q)).json();
-    renderCalendar(data); renderLog(data); renderTranscript(data);
+    // Follow mode: jump to the day of the latest change the agent made.
+    let data = await (await fetch('/api/dashboard?' + new URLSearchParams({ ...(callId ? { call_id: callId } : {}), ...(day ? { day } : {}) }))).json();
+    const writes = data.log.filter(a => ['booked', 'cancelled', 'rescheduled', 'partial'].includes(a.status));
+    if (follow && writes.length && writes[0].id !== lastWriteId) {
+      lastWriteId = writes[0].id;
+      const target = dayOf(writes[0].result.start || writes[0].result.old_start);
+      if (target && target !== data.day) { day = target; data = await (await fetch('/api/dashboard?' + new URLSearchParams({ ...(callId ? { call_id: callId } : {}), day }))).json(); }
+    }
+    const freed = new Set();
+    for (const a of data.log) {
+      const r = a.result || {};
+      if (a.status === 'cancelled' && r.start) freed.add(`${dayOf(r.start)}|${r.doctor}|${hm(r.start)}`);
+      if (a.status === 'rescheduled' && r.old_start) freed.add(`${dayOf(r.old_start)}|${r.new?.doctor}|${hm(r.old_start)}`);
+    }
+    renderCalendar(data, freed); renderSteps(data); renderInbox(data); renderTranscript(data);
   } catch (e) { console.warn(e); }
 }
 setInterval(refresh, 1000); refresh();
 
+/* ---------- call ---------- */
+const STATE_TEXT = { initializing: 'Connecting…', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
+function setState(s, sub) {
+  $('orb').className = 'orb ' + (['listening', 'thinking', 'speaking'].includes(s) ? s : (s === 'live' ? 'listening' : 'idle'));
+  $('stageLabel').textContent = STATE_TEXT[s] || ({ idle: 'Call the clinic', connecting: 'Connecting…', live: 'Listening', ended: 'Call ended', error: 'Couldn\'t connect' })[s] || s;
+  const live = ['listening', 'thinking', 'speaking', 'live', 'initializing'].includes(s);
+  $('status').className = 'status' + (live ? ' live' : s === 'error' ? ' err' : '');
+  $('statusText').textContent = live ? 'on call' : s === 'error' ? 'error' : s === 'ended' ? 'ended' : 'ready';
+  if (sub !== undefined) $('stageSub').textContent = sub;
+}
+function tick() { if (!t0) return; const s = Math.floor((Date.now() - t0) / 1000); $('stageSub').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
 function upsertMsg(id, who, text) {
   let el = document.querySelector(`[data-seg="${CSS.escape(id)}"]`);
-  if (!el) {
-    el = document.createElement('div'); el.className = `msg ${who}`; el.dataset.seg = id;
-    $('msgs').appendChild(el);
-  }
-  el.innerHTML = `<div class="who">${who === 'user' ? 'You' : 'Receptionist'}</div>${esc(text)}`;
-  $('msgs').scrollTop = $('msgs').scrollHeight;
+  if (!el) { el = document.createElement('div'); el.className = `msg ${who}`; el.dataset.seg = id; $('convo').appendChild(el); }
+  el.innerHTML = `<span class="w">${who === 'user' ? 'You' : 'Nora'}</span>${esc(text)}`;
+  $('convo').scrollTop = $('convo').scrollHeight;
 }
-
 $('startBtn').onclick = async () => {
   const { Room, RoomEvent, Track } = LivekitClient;
-  $('startBtn').disabled = true; $('state').textContent = 'connecting…';
+  $('startBtn').disabled = true; setState('connecting', 'Allow the microphone if asked.');
   try {
     const mic = await LivekitClient.createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
     const data = await (await fetch('/api/session', { method: 'POST' })).json();
-    callId = data.room; $('msgs').innerHTML = '';
+    callId = data.room; $('convo').innerHTML = ''; $('convo').dataset.h = '';
+    prevCells = {}; lastWriteId = null; if (follow) day = null;
     const r = new Room(); room = r;
     r.on(RoomEvent.TrackSubscribed, (t) => { if (t.kind === Track.Kind.Audio) { const a = t.attach(); a.hidden = true; document.body.appendChild(a); } });
-    r.on(RoomEvent.ParticipantAttributesChanged, (_c, p) => { const s = p.attributes?.['lk.agent.state']; if (s) $('state').textContent = s; });
+    r.on(RoomEvent.ParticipantAttributesChanged, (_c, p) => { const s = p.attributes?.['lk.agent.state']; if (s) setState(s); });
     r.on(RoomEvent.Disconnected, () => endCall());
     r.registerTextStreamHandler('lk.transcription', async (reader, info) => {
       const who = info.identity === r.localParticipant.identity ? 'user' : 'agent';
@@ -181,15 +441,19 @@ $('startBtn').onclick = async () => {
     await r.connect(data.url, data.token);
     await r.startAudio();
     await r.localParticipant.publishTrack(mic);
-    $('endBtn').hidden = false; $('state').textContent = 'live';
+    $('startBtn').hidden = true; $('endBtn').hidden = false;
+    t0 = Date.now(); timer = setInterval(tick, 500); setState('live'); tick();
   } catch (e) {
-    $('state').textContent = 'error: ' + e.message; $('startBtn').disabled = false; room = null;
+    const msg = /Permission|NotAllowed/i.test(e.name + e.message) ? 'Microphone access was blocked. Allow it and try again.' : e.message;
+    setState('error', msg); $('startBtn').disabled = false; room = null;
   }
 };
 async function endCall() {
   const r = room; room = null;
+  clearInterval(timer); const secs = t0 ? Math.floor((Date.now() - t0) / 1000) : 0; t0 = null;
   if (r) await r.disconnect();
-  $('endBtn').hidden = true; $('startBtn').disabled = false; $('state').textContent = 'ended';
+  $('endBtn').hidden = true; $('startBtn').hidden = false; $('startBtn').disabled = false; $('startBtn').textContent = 'Call again';
+  setState('ended', `${Math.floor(secs / 60)} min ${secs % 60} s · the log stays on the right`);
 }
 $('endBtn').onclick = endCall;
 </script>

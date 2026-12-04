@@ -7,6 +7,7 @@ It returns yes / no / unclear. Only "yes" allows the write.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -88,14 +89,19 @@ async def classify(action: str, readback: str, reply: str) -> dict:
                 out = {"verdict": "unclear", "reason": f"bad output {text[:80]}"}
             out["ms"] = round((time.perf_counter() - t) * 1000)
             return out
-        resp = await client().aio.models.generate_content(
-            model=config.CONFIRM_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                temperature=0, response_mime_type="application/json", response_schema=SCHEMA,
-                thinking_config=types.ThinkingConfig(thinking_level="minimal"),
-            ),
+        cfg = types.GenerateContentConfig(
+            temperature=0, response_mime_type="application/json", response_schema=SCHEMA,
+            thinking_config=types.ThinkingConfig(thinking_level="minimal"),
         )
+        # Vertex's shared quota can answer 429 for a moment; one quick retry before failing closed.
+        for attempt in range(2):
+            try:
+                resp = await client().aio.models.generate_content(model=config.CONFIRM_MODEL, contents=prompt, config=cfg)
+                break
+            except Exception as e:
+                if attempt == 1 or "429" not in str(e):
+                    raise
+                await asyncio.sleep(0.5)
         out = json.loads(resp.text)
         if out.get("verdict") not in ("yes", "no", "unclear"):
             out = {"verdict": "unclear", "reason": f"bad output {resp.text[:80]}"}

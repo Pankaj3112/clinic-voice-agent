@@ -8,5 +8,5 @@ for p in $(pgrep -f "uvicorn clinic_agent.api:app"); do [ "$(cat /proc/$p/comm)"
 sleep 2
 nohup uv run uvicorn clinic_agent.api:app --port 8791 > "logs/api-$LABEL.log" 2>&1 &
 sleep 6
-EVAL_LABEL=$LABEL uv run python evals/sim.py -n "${RUNS:-3}" --quiet > "logs/eval-$LABEL.log" 2>&1
+EVAL_LABEL=$LABEL uv run python evals/sim.py -n "${RUNS:-3}" --quiet ${SCEN:-} > "logs/eval-$LABEL.log" 2>&1
 tail -2 "logs/eval-$LABEL.log"

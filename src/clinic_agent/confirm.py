@@ -93,15 +93,18 @@ async def classify(action: str, readback: str, reply: str) -> dict:
             temperature=0, response_mime_type="application/json", response_schema=SCHEMA,
             thinking_config=types.ThinkingConfig(thinking_level="minimal"),
         )
-        # Vertex's shared quota can answer 429 for a moment; one quick retry before failing closed.
-        for attempt in range(2):
-            try:
-                resp = await client().aio.models.generate_content(model=config.CONFIRM_MODEL, contents=prompt, config=cfg)
-                break
-            except Exception as e:
-                if attempt == 1 or "429" not in str(e):
-                    raise
-                await asyncio.sleep(0.5)
+        # A write waits on this, so it gets a hard budget: Vertex for up to 3 s (its shared capacity can answer 429
+        # or stall), then OpenRouter (same model, other provider). If both fail, fail closed below.
+        try:
+            resp = await asyncio.wait_for(
+                client().aio.models.generate_content(model=config.CONFIRM_MODEL, contents=prompt, config=cfg), 3.0)
+            text = resp.text
+        except Exception as e:
+            if not os.environ.get("OPENROUTER_API_KEY"):
+                raise
+            log.warning("confirm classifier: vertex failed (%r), falling back to openrouter", e)
+            text = await asyncio.wait_for(_openrouter(prompt), 4.0)
+        resp = type("R", (), {"text": text})()
         out = json.loads(resp.text)
         if out.get("verdict") not in ("yes", "no", "unclear"):
             out = {"verdict": "unclear", "reason": f"bad output {resp.text[:80]}"}

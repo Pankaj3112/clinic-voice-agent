@@ -13,7 +13,7 @@ import time
 
 import httpx
 from livekit import rtc
-from livekit.agents import Agent, AgentServer, AgentSession, JobContext, JobProcess, RunContext, cli, function_tool, room_io
+from livekit.agents import Agent, llm, AgentServer, AgentSession, JobContext, JobProcess, RunContext, cli, function_tool, room_io
 from livekit.plugins import deepgram, noise_cancellation, openai, silero
 
 from . import config
@@ -27,7 +27,7 @@ class ClinicClient:
 
     def __init__(self, call_id: str, base: str = config.CLINIC_API) -> None:
         self.call_id = call_id
-        self.http = httpx.AsyncClient(base_url=base, timeout=15)
+        self.http = httpx.AsyncClient(base_url=base, timeout=30)
 
     async def start(self) -> dict:
         r = await self.http.post("/api/calls", json={"call_id": self.call_id})
@@ -41,8 +41,13 @@ class ClinicClient:
             return r.json()
         except httpx.HTTPError as e:
             log.warning("tool %s failed: %r", name, e)
-            return {"status": "error", "message": "The clinic system isn't responding. Nothing was changed. "
-                                                  "Offer a callback from the front desk."}
+            if name in ("book", "cancel", "reschedule"):
+                # We don't know if the write happened (it may have finished after we gave up). Never say it failed.
+                return {"status": "unknown", "message": "The clinic system was too slow to confirm. Don't say it "
+                        "worked or failed. Tell the caller you're double-checking, then call get_appointments and "
+                        "tell them what it shows."}
+            return {"status": "error", "message": "The clinic system isn't responding. Offer a callback from the "
+                                                  "front desk."}
 
     async def transcript(self, role: str, text: str) -> None:
         try:
@@ -64,14 +69,17 @@ def _out(result: dict) -> str:
 
 # Spoken by code the moment a tool starts, so the caller never sits in silence while the EHR and the second LLM
 # trip run. Fixed text (no LLM), a few variants so it doesn't sound robotic. Not added to the chat history.
+# Kept short, and the tool waits for it to finish (up to FILLER_WAIT_S) before returning, so the answer never
+# cuts the holding line off mid-sentence (seen on a live call, Fri 4 Dec).
 FILLERS = {
-    "find_patient": ["Let me pull up your record.", "One moment while I find you.", "Let me look you up."],
+    "find_patient": ["One moment.", "Let me find you."],
     "get_appointments": ["One sec.", "Let me check."],
-    "find_slots": ["Let me check the calendar.", "One moment, checking what's free.", "Let me see what we have."],
-    "book": ["Okay, booking that now.", "Great, one moment."],
-    "cancel": ["Okay, cancelling that now.", "One moment."],
-    "reschedule": ["Okay, moving it now.", "Great, one moment while I move that."],
+    "find_slots": ["Let me check.", "One moment."],
+    "book": ["Booking that now.", "One moment."],
+    "cancel": ["Cancelling that now.", "One moment."],
+    "reschedule": ["Moving it now.", "One moment."],
 }
+FILLER_WAIT_S = 1.5
 
 
 class Receptionist(Agent):
@@ -80,7 +88,7 @@ class Receptionist(Agent):
         self.clinic = clinic
         self._filler_n = 0
 
-    def _filler(self, context: RunContext, tool: str) -> None:
+    def _filler(self, context: RunContext, tool: str):
         """Say a short holding line, unless the agent is already speaking (e.g. the LLM said "let me check")
         or there is no voice (text-only evals)."""
         session = context.session
@@ -89,9 +97,21 @@ class Receptionist(Agent):
         options = FILLERS[tool]
         self._filler_n += 1
         try:
-            session.say(options[self._filler_n % len(options)], add_to_chat_ctx=False)
+            return session.say(options[self._filler_n % len(options)], add_to_chat_ctx=False)
         except Exception:
             log.debug("filler failed", exc_info=True)
+        return None
+
+    async def _run(self, context: RunContext, tool: str, args: dict, ctx: dict | None = None) -> str:
+        """Holding line + tool call in parallel; the result waits for the holding line to finish (bounded)."""
+        h = self._filler(context, tool)
+        result = await self.clinic.tool(tool, args, ctx)
+        if h is not None and not h.done():
+            try:
+                await asyncio.wait_for(h.wait_for_playout(), FILLER_WAIT_S)
+            except Exception:
+                pass
+        return _out(result)
 
     def _confirmation(self) -> dict:
         """What the caller actually heard and said, taken from the conversation by code (not by the LLM):
@@ -121,15 +141,13 @@ class Receptionist(Agent):
         # Everything the caller has said so far, taken by code: the API checks the DOB / phone against it (v3).
         said = [i.text_content or "" for i in self.chat_ctx.items
                 if getattr(i, "type", "") == "message" and i.role == "user"]
-        self._filler(context, "find_patient")
-        return _out(await self.clinic.tool("find_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone},
-                                           {"caller_said": said}))
+        return await self._run(context, "find_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone},
+                               {"caller_said": said})
 
     @function_tool()
     async def get_appointments(self, context: RunContext) -> str:
         """Re-read the verified caller's upcoming appointments (labels A1, A2...)."""
-        self._filler(context, "get_appointments")
-        return _out(await self.clinic.tool("get_appointments", {}))
+        return await self._run(context, "get_appointments", {})
 
     @function_tool()
     async def find_slots(self, context: RunContext, from_date: str, to_date: str | None = None,
@@ -143,9 +161,8 @@ class Receptionist(Agent):
             doctor: A doctor's name, or "any". Leave empty for the caller's usual doctor.
             same_as: When moving an appointment, its label (A1): keeps the same doctor and visit type.
         """
-        self._filler(context, "find_slots")
-        return _out(await self.clinic.tool("find_slots", {"from_date": from_date, "to_date": to_date,
-                                                          "part_of_day": part_of_day, "doctor": doctor, "same_as": same_as}))
+        return await self._run(context, "find_slots", {"from_date": from_date, "to_date": to_date,
+                                                       "part_of_day": part_of_day, "doctor": doctor, "same_as": same_as})
 
     @function_tool()
     async def book(self, context: RunContext, slot: str) -> str:
@@ -155,8 +172,7 @@ class Receptionist(Agent):
             slot: The slot label, e.g. S2.
         """
         ctx = self._confirmation()  # taken before the filler is spoken
-        self._filler(context, "book")
-        return _out(await self.clinic.tool("book", {"slot": slot}, ctx))
+        return await self._run(context, "book", {"slot": slot}, ctx)
 
     @function_tool()
     async def cancel(self, context: RunContext, appointment: str) -> str:
@@ -166,8 +182,7 @@ class Receptionist(Agent):
             appointment: The appointment label, e.g. A1.
         """
         ctx = self._confirmation()  # taken before the filler is spoken
-        self._filler(context, "cancel")
-        return _out(await self.clinic.tool("cancel", {"appointment": appointment}, ctx))
+        return await self._run(context, "cancel", {"appointment": appointment}, ctx)
 
     @function_tool()
     async def reschedule(self, context: RunContext, appointment: str, slot: str) -> str:
@@ -179,8 +194,7 @@ class Receptionist(Agent):
             slot: The new slot label, e.g. S2.
         """
         ctx = self._confirmation()  # taken before the filler is spoken
-        self._filler(context, "reschedule")
-        return _out(await self.clinic.tool("reschedule", {"appointment": appointment, "slot": slot}, ctx))
+        return await self._run(context, "reschedule", {"appointment": appointment, "slot": slot}, ctx)
 
     @function_tool()
     async def handoff(self, context: RunContext, reason: str, summary: str, emergency: bool = False) -> str:
@@ -195,20 +209,30 @@ class Receptionist(Agent):
 
 
 # ---- models -------------------------------------------------------------------------------------
+def _openrouter_llm():
+    return openai.LLM.with_openrouter(model=config.OPENROUTER_MODEL, temperature=0.2, reasoning_effort="minimal",
+                                      provider={"order": ["google-ai-studio", "google-vertex"], "allow_fallbacks": True},
+                                      app_name="clinic-voice-agent")
+
+
 def build_llm():
     if config.LLM_BACKEND == "vertex":
         from livekit.plugins import google
 
-        return google.LLM(model=config.LLM_MODEL, vertexai=True, project=config.GCP_PROJECT,
-                          location=config.GCP_LOCATION, temperature=0.2,
-                          thinking_config={"thinking_level": "minimal"})
+        vertex = google.LLM(model=config.LLM_MODEL, vertexai=True, project=config.GCP_PROJECT,
+                            location=config.GCP_LOCATION, temperature=0.2,
+                            thinking_config={"thinking_level": "minimal"})
+        if not os.environ.get("OPENROUTER_API_KEY"):
+            return vertex
+        # Vertex's shared capacity sometimes answers 429 or stalls (seen live, Fri 4 Dec: 8-24 s replies). Same model
+        # through a second provider: if Vertex hasn't started answering in 2.5 s, or errors, the turn moves over.
+        return llm.FallbackAdapter([vertex, _openrouter_llm()], attempt_timeout=10.0, first_token_timeout=2.5,
+                                   max_retry_per_llm=0)
     if config.LLM_BACKEND == "gemini":
         from livekit.plugins import google
 
         return google.LLM(model=config.LLM_MODEL, temperature=0.2)
-    return openai.LLM.with_openrouter(model=config.OPENROUTER_MODEL, temperature=0.2, reasoning_effort="minimal",
-                                      provider={"order": ["google-ai-studio", "google-vertex"], "allow_fallbacks": True},
-                                      app_name="clinic-voice-agent")
+    return _openrouter_llm()
 
 
 # Adaptive (model-based) barge-in tells real interruptions from noise, echo and "mm-hmm"; if it was a false

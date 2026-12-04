@@ -1,0 +1,29 @@
+from datetime import date
+
+from clinic_agent.grounding import said_date, said_phone
+
+D = date(1990, 3, 14)
+
+
+def test_dates_said_in_many_ways():
+    for t in ["I'm Elena, born March 14th 1990", "march fourteenth nineteen ninety", "3/14/1990", "03-14-1990",
+              "the fourteenth of March, nineteen ninety", "March 14, 1990."]:
+        assert said_date(t, D), t
+    assert said_date("born twelve april nineteen eighty five", date(1985, 4, 12))
+    assert said_date("December 1st, 1950", date(1950, 12, 1))
+    assert said_date("twenty first of July nineteen ninety", date(1990, 7, 21))
+
+
+def test_invented_or_partial_dates_rejected():
+    assert not said_date("this is Maria Garcia", date(1985, 5, 15))
+    assert not said_date("born in March 1990", D)  # no day
+    assert not said_date("March 14th", D)  # no year
+    assert not said_date("March 14th 1992", D)
+
+
+def test_phones():
+    assert said_phone(["my number is 857 555 0193"], "+1 857 555 0193")
+    assert said_phone(["eight five seven, five five five, oh one nine three"], "8575550193")
+    assert said_phone(["eight fifty seven, five fifty five, zero one nine three"], "857-555-0193")
+    assert not said_phone(["this is Maria Garcia"], "555-0123")
+    assert not said_phone(["857 555 0102"], "857 555 0193")

@@ -20,7 +20,7 @@ import re
 import unicodedata
 from datetime import date, datetime, timedelta
 
-from . import config, confirm, timeutil
+from . import config, confirm, timeutil, grounding
 from .ehr import EHRAdapter, EHRError, SlotTaken, Slot
 from .store import Store
 
@@ -146,7 +146,8 @@ class Receptionist:
         return None
 
     # ---- tools ---------------------------------------------------------------------------------
-    async def find_patient(self, call_id: str, name: str, date_of_birth: str, phone: str | None = None) -> dict:
+    async def find_patient(self, call_id: str, name: str, date_of_birth: str, phone: str | None = None,
+                           ctx: dict | None = None) -> dict:
         if v := self._verified(call_id):
             return {"status": "already_verified", "first_name": v[1],
                     "upcoming_appointments": await self._appointment_list(call_id, v[0])}
@@ -157,6 +158,15 @@ class Receptionist:
             dob = date.fromisoformat(date_of_birth)
         except ValueError:
             return {"status": "bad_input", "message": "date_of_birth must be YYYY-MM-DD. Ask the caller for it again."}
+        # v3: the values must come from the caller, not the model. Doesn't use up a verification attempt.
+        turns = (ctx or {}).get("caller_said")
+        if config.GROUNDING_CHECK and turns is not None:
+            if not grounding.said_date(" ".join(turns), dob):
+                return {"status": "not_said", "message": "The caller hasn't said this date of birth. Ask them for "
+                                                         "it, and pass only what they say."}
+            if phone and not grounding.said_phone(turns, phone):
+                return {"status": "not_said", "message": "The caller hasn't said this phone number. Ask them for "
+                                                         "the phone number on their file, and pass only what they say."}
 
         candidates = await self.ehr.patients_by_birth_date(dob.isoformat())
         scored = sorted(((name_score(name, p.first_name, p.last_name), p) for p in candidates), key=lambda x: -x[0])

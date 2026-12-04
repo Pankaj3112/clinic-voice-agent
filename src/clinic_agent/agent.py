@@ -118,8 +118,12 @@ class Receptionist(Agent):
             date_of_birth: YYYY-MM-DD.
             phone: Only if asked for because two patients matched.
         """
+        # Everything the caller has said so far, taken by code: the API checks the DOB / phone against it (v3).
+        said = [i.text_content or "" for i in self.chat_ctx.items
+                if getattr(i, "type", "") == "message" and i.role == "user"]
         self._filler(context, "find_patient")
-        return _out(await self.clinic.tool("find_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone}))
+        return _out(await self.clinic.tool("find_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone},
+                                           {"caller_said": said}))
 
     @function_tool()
     async def get_appointments(self, context: RunContext) -> str:

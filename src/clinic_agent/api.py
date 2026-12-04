@@ -68,7 +68,7 @@ async def call_tool(call_id: str, name: str, body: ToolCall) -> dict:
     t = time.perf_counter()
     args = dict(body.args)
     try:
-        if name in WRITES:
+        if name in WRITES or name == "find_patient":
             result = await getattr(desk, name)(call_id, **args, ctx=body.ctx)
         else:
             result = await getattr(desk, name)(call_id, **args)

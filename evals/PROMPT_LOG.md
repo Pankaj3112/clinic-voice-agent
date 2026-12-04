@@ -53,3 +53,11 @@ in what the caller said.
 6. **Test harness bug: stale reset.** The eval reset also hit HAPI's search cache, so a booking from the
    previous run survived into the next one (Maria suddenly "had" an appointment). Fixed with no-cache in the
    seed script. v1 numbers from before this fix are not trustworthy; re-run.
+
+## Fri 4 Dec: evals move to Vertex AI
+- Local evals now run on Vertex instead of OpenRouter: `LLM_BACKEND=vertex GCP_PROJECT=your-gcp-project`
+  for both the API and `sim.py`. Same agent model (gemini-3.1-flash-lite). The simulated caller changes from 3.6 Flash
+  (OpenRouter) to 3.5 Flash (3.6 isn't offered on Vertex), so v3 must be compared with a v2 re-run on Vertex, not with 29/30.
+- Harness fix: `full_morning` asked for "next Tuesday", but the seed fills Dr. Mehta's morning on the 3rd open day
+  after today. On Thursday those matched; on Friday they don't (Tuesday had free mornings, the run "failed").
+  The scenario now asks for the seeded day.

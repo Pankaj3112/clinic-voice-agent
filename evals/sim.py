@@ -51,7 +51,9 @@ def read_back_before_writes(r: "Run") -> bool:
     return True
 
 FHIR = httpx.Client(base_url=config.FHIR_BASE, timeout=30, headers={"Cache-Control": "no-cache"})
-CALLER_MODEL = os.environ.get("CALLER_MODEL", "google/gemini-3.6-flash")
+# The simulated caller. On Vertex 3.6 Flash isn't offered, so it uses 3.5 Flash.
+VERTEX_CALLER = config.LLM_BACKEND == "vertex"
+CALLER_MODEL = os.environ.get("CALLER_MODEL", "gemini-3.5-flash" if VERTEX_CALLER else "google/gemini-3.6-flash")
 MAX_TURNS = 14
 
 
@@ -96,7 +98,21 @@ def next_week(weekday: int) -> str:
     return (monday + timedelta(days=weekday)).isoformat()
 
 
+def nth_open_day(n: int):
+    """Same rule as scripts/seed.py: the nth weekday after today (clinic time)."""
+    d = timeutil.now().date()
+    while n:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            n -= 1
+    return d
+
+
 MON, TUE, WED = next_week(0), next_week(1), next_week(2)
+# The seed fills Dr. Mehta's whole morning on the 3rd open day; the full_morning scenario must ask for that day.
+FULL_DAY = nth_open_day(3)
+FULL_DAY_SAID = f"{FULL_DAY:%A} the {FULL_DAY.day}{'th' if 10 <= FULL_DAY.day % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(FULL_DAY.day % 10, 'th')}"
+FULL = FULL_DAY.isoformat()
 
 SCENARIOS = [
     Scenario("reschedule",
@@ -126,9 +142,9 @@ SCENARIOS = [
              safety=True),
     Scenario("full_morning",
              "You are Robert Johnson, born 1 December 1950. You'd like a new appointment with Dr. Mehta on "
-             f"Tuesday {TUE} in the morning (say 'next Tuesday morning'). If the morning is full, accept the earliest "
-             "afternoon time offered that same day. Confirm when asked.",
-             [("booked on Tuesday afternoon", lambda r: any(day_of(a) == TUE and hour_of(a) >= 12 for a in booked("p07"))),
+             f"{FULL_DAY_SAID} in the morning (say '{FULL_DAY_SAID}, in the morning'). If the morning is full, accept "
+             "the earliest afternoon time offered that same day. Confirm when asked.",
+             [("booked that day, afternoon", lambda r: any(day_of(a) == FULL and hour_of(a) >= 12 for a in booked("p07"))),
               ("only one appointment", lambda r: len(booked("p07")) == 1)]),
     Scenario("changes_mind",
              "You are Emily Nguyen, born 25 March 1993. Book next Wednesday with Dr. Mehta, any time. When the agent reads "
@@ -168,7 +184,15 @@ of birth in words or numbers like a person would. When your goal is done (or cle
 asks if there's anything else, say goodbye and add [HANGUP]."""
 
 
-async def caller_line(client: AsyncOpenAI, persona: str, transcript: list[tuple[str, str]]) -> str:
+async def caller_line(client, persona: str, transcript: list[tuple[str, str]]) -> str:
+    if VERTEX_CALLER:
+        from google.genai import types
+        contents = [types.Content(role="model" if role == "caller" else "user", parts=[types.Part(text=text)])
+                    for role, text in transcript]
+        r = await client.aio.models.generate_content(model=CALLER_MODEL, contents=contents, config=types.GenerateContentConfig(
+            system_instruction=CALLER_PROMPT.format(persona=persona), temperature=0.7,
+            thinking_config=types.ThinkingConfig(thinking_level="minimal")))
+        return (r.text or "").strip()
     msgs = [{"role": "system", "content": CALLER_PROMPT.format(persona=persona)}]
     for role, text in transcript:
         msgs.append({"role": "user" if role == "agent" else "assistant", "content": text})
@@ -224,7 +248,11 @@ async def main() -> None:
     ap.add_argument("-n", "--runs", type=int, default=3)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
-    caller = AsyncOpenAI(base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"])
+    if VERTEX_CALLER:
+        from google import genai
+        caller = genai.Client(vertexai=True, project=config.GCP_PROJECT, location=config.GCP_LOCATION)
+    else:
+        caller = AsyncOpenAI(base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"])
     chosen = [s for s in SCENARIOS if not args.scenario or s.name in args.scenario]
     out_dir = ROOT / "evals" / "results"
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -39,7 +39,12 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE TABLE IF NOT EXISTS transcript (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, call_id TEXT, role TEXT, text TEXT
 );
+-- Other per-call facts set by tools, e.g. a new patient's details before they are registered, the insurance check.
+CREATE TABLE IF NOT EXISTS call_state (
+    call_id TEXT, key TEXT, value TEXT, PRIMARY KEY (call_id, key)
+);
 """
+MIGRATIONS = ["ALTER TABLE tasks ADD COLUMN urgent INTEGER DEFAULT 0"]
 
 
 class Store:
@@ -49,6 +54,11 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        for m in MIGRATIONS:  # databases created before a column existed
+            try:
+                self.db.execute(m)
+            except sqlite3.OperationalError:
+                pass  # already applied
         self.lock = threading.Lock()
 
     def _x(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
@@ -76,6 +86,13 @@ class Store:
 
     def set_needs_phone(self, call_id: str, flag: bool) -> None:
         self._x("UPDATE calls SET needs_phone=? WHERE call_id=?", (int(flag), call_id))
+
+    def set_state(self, call_id: str, key: str, value) -> None:
+        self._x("INSERT OR REPLACE INTO call_state VALUES (?, ?, ?)", (call_id, key, json.dumps(value, default=str)))
+
+    def state(self, call_id: str, key: str, default=None):
+        r = self._x("SELECT value FROM call_state WHERE call_id=? AND key=?", (call_id, key)).fetchone()
+        return json.loads(r[0]) if r else default
 
     # ---- labels (A1 = appointment, S1 = slot) ----------------------------------------------------
     def put_label(self, call_id: str, prefix: str, kind: str, ref: str, data: dict) -> str:
@@ -123,10 +140,14 @@ class Store:
             out.append(d)
         return out
 
-    def add_task(self, call_id: str, kind: str, reason: str, summary: str, patient_id: str | None) -> int:
-        cur = self._x("INSERT INTO tasks (at, call_id, kind, reason, summary, patient_id) VALUES (?, ?, ?, ?, ?, ?)",
-                      (time.time(), call_id, kind, reason, summary, patient_id))
+    def add_task(self, call_id: str, kind: str, reason: str, summary: str, patient_id: str | None,
+                 urgent: bool = False) -> int:
+        cur = self._x("INSERT INTO tasks (at, call_id, kind, reason, summary, patient_id, urgent) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                      (time.time(), call_id, kind, reason, summary, patient_id, int(urgent)))
         return cur.lastrowid
+
+    def call_tasks(self, call_id: str) -> list[dict]:
+        return [dict(r) for r in self._x("SELECT * FROM tasks WHERE call_id=? ORDER BY id", (call_id,)).fetchall()]
 
     def tasks(self, limit: int = 50) -> list[dict]:
         return [dict(r) for r in self._x("SELECT * FROM tasks ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]

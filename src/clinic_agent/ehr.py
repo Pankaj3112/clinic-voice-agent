@@ -56,6 +56,7 @@ class Slot:
 
 
 class EHRAdapter(Protocol):
+    async def patient(self, patient_id: str) -> Patient: ...
     async def patients_by_birth_date(self, birth_date: str) -> list[Patient]: ...
     async def upcoming_appointments(self, patient_id: str, after: datetime) -> list[Appointment]: ...
     async def appointment(self, appointment_id: str) -> Appointment: ...
@@ -64,6 +65,8 @@ class EHRAdapter(Protocol):
     async def book(self, slot_id: str, patient_id: str, visit_type: str, idempotency_key: str) -> Appointment: ...
     async def cancel(self, appointment_id: str, reason: str) -> None: ...
     async def find_by_key(self, idempotency_key: str) -> Appointment | None: ...
+    async def register_patient(self, first: str, last: str, birth_date: str, phone: str, carrier: str | None,
+                               idempotency_key: str) -> str: ...
 
 
 class FhirEHR:
@@ -131,10 +134,6 @@ class FhirEHR:
             self._roles = out
         return self._roles
 
-    async def birth_date(self, patient_id: str) -> str:
-        r = await self._req("GET", f"/Patient/{patient_id}")
-        r.raise_for_status()
-        return r.json().get("birthDate", "")
 
     async def _schedule_map(self) -> dict[str, str]:
         if self._schedules is None:
@@ -143,20 +142,55 @@ class FhirEHR:
         return self._schedules
 
     # ---- patients ------------------------------------------------------------------------------
+    @staticmethod
+    def _to_patient(p: dict) -> Patient:
+        n = (p.get("name") or [{}])[0]
+        return Patient(
+            id=p["id"],
+            first_name=" ".join(n.get("given", [])),
+            last_name=n.get("family", ""),
+            birth_date=p.get("birthDate", ""),
+            phones=[t["value"] for t in p.get("telecom", []) if t.get("system") == "phone"],
+            gp_id=(p.get("generalPractitioner") or [{}])[0].get("reference", "/").split("/")[-1] or None,
+        )
+
+    async def patient(self, patient_id: str) -> Patient:
+        r = await self._req("GET", f"/Patient/{patient_id}")
+        r.raise_for_status()
+        return self._to_patient(r.json())
+
     async def patients_by_birth_date(self, birth_date: str) -> list[Patient]:
         res = await self._search("/Patient", {"birthdate": birth_date, "_count": 50})
-        out = []
-        for p in res:
-            n = (p.get("name") or [{}])[0]
-            out.append(Patient(
-                id=p["id"],
-                first_name=" ".join(n.get("given", [])),
-                last_name=n.get("family", ""),
-                birth_date=p.get("birthDate", ""),
-                phones=[t["value"] for t in p.get("telecom", []) if t.get("system") == "phone"],
-                gp_id=(p.get("generalPractitioner") or [{}])[0].get("reference", "/").split("/")[-1] or None,
-            ))
-        return out
+        return [self._to_patient(p) for p in res if p.get("active") is not False]  # agent-made patients are retired on reset
+
+    async def register_patient(self, first: str, last: str, birth_date: str, phone: str, carrier: str | None,
+                               idempotency_key: str) -> str:
+        """Create a new patient and their insurance (FHIR Coverage) in one transaction; returns the Patient id.
+        Conditional create on our identifier, so a retry returns the same patient. carrier=None means self-pay."""
+        ident = {"system": config.IDENTIFIER_SYSTEM, "value": idempotency_key}
+        patient = {"resourceType": "Patient", "active": True, "identifier": [ident],
+                   "name": [{"given": [first], "family": last}], "birthDate": birth_date,
+                   "telecom": [{"system": "phone", "value": phone, "use": "mobile"}]}
+        coverage = {"resourceType": "Coverage", "status": "active",
+                    "identifier": [{**ident, "value": idempotency_key + ":coverage"}],
+                    "beneficiary": {"reference": "urn:uuid:new-patient"}}
+        if carrier:
+            coverage["payor"] = [{"display": carrier}]
+        else:  # self-pay: the patient is the payer (HL7 coverage-selfpay code system)
+            coverage["type"] = {"coding": [{"system": "http://terminology.hl7.org/CodeSystem/coverage-selfpay",
+                                            "code": "pay", "display": "PAY"}]}
+            coverage["payor"] = [{"reference": "urn:uuid:new-patient"}]
+        bundle = {"resourceType": "Bundle", "type": "transaction", "entry": [
+            {"fullUrl": "urn:uuid:new-patient", "resource": patient,
+             "request": {"method": "POST", "url": "Patient",
+                         "ifNoneExist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}"}},
+            {"resource": coverage,
+             "request": {"method": "POST", "url": "Coverage",
+                         "ifNoneExist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}:coverage"}},
+        ]}
+        r = await self._req("POST", "/", json=bundle)
+        r.raise_for_status()
+        return r.json()["entry"][0]["response"]["location"].split("/")[1]
 
     # ---- appointments --------------------------------------------------------------------------
     async def _to_appt(self, a: dict) -> Appointment:

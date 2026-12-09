@@ -1,8 +1,11 @@
 # Clinic voice receptionist
 
 A voice receptionist ("Nora") for an outpatient clinic. It verifies the caller, finds free times, and books,
-moves or cancels appointments in the clinic's EHR over FHIR R4. It hands off to a person for emergencies,
-medical questions or anything it can't do. **Fake patients only**, on a local HAPI FHIR server.
+moves or cancels appointments in the clinic's EHR over FHIR R4. It registers new patients (with their insurance),
+takes refill requests, answers questions about the clinic from a knowledge base, and passes everything else to the
+clinic team as a callback task. **Fake patients only**, on a local HAPI FHIR server.
+
+How each of the real-call scenarios is handled, and where each rule lives: [SCENARIOS.md](SCENARIOS.md).
 
 ## How it works
 
@@ -11,7 +14,8 @@ Caller (browser now; phone via LiveKit SIP later)
   │ audio
 LiveKit ── voice worker (agent.py): noise cancel → Deepgram Flux (STT + end of turn) → LLM → Deepgram Aura TTS
   │ tool calls over HTTP (labels only: A1, S2)
-Clinic API (api.py + service.py): per-call state, safety rules, yes-check, audit log, front-desk tasks (SQLite)
+Clinic API (api.py + service.py): per-call state, safety rules, yes-check, audit log, front-desk tasks (SQLite),
+  │                                  knowledge base (kb.py: knowledge.md + one small LLM call)
   │
 EHRAdapter (ehr.py) ── FhirEHR → HAPI FHIR R4 (Docker)      [one adapter per EHR]
 Dashboard (/): live call, the doctors' calendars from FHIR, the tool log, handoff tasks
@@ -32,6 +36,15 @@ Dashboard (/): live call, the doctors' calendars from FHIR, the tool log, handof
 | Minimum data to the LLM: first name, upcoming appointments (next 90 days), no visit reasons or chart | `service._appointment_list` |
 | The LLM never does date math: it copies dates from a calendar in the prompt; code makes exact times in the clinic's time zone | `timeutil.py` |
 | Every tool call is in the audit log with arguments, result, yes-check and latency | `store.audit` |
+| A date of birth, phone, medicine or pharmacy the model passes must appear in what the caller said | `grounding.py` |
+| A new patient is written to the EHR (Patient + Coverage, one transaction) only at booking: time picked, insurance checked, read back, yes | `service.book`, `ehr.register_patient` |
+| Accepted insurance is a lookup in code, not the model's opinion | `service.check_insurance`, `config.INSURANCE` |
+| An appointment less than 24 hours away can't be moved or cancelled by phone: it becomes a task | `service._changeable` |
+| Controlled medicines are never renewed by phone | `service.request_refill`, `config.NO_PHONE_REFILLS` |
+| Every phone or fax number the caller gave must be in the task for the team | `service.handoff` |
+| The callback window is said once per call; there is no live transfer | `service.handoff` |
+| A red-flag symptom on any caller turn creates an urgent task and locks booking | `agent.check_turn`, `safety.py` |
+| A caller turn speech-to-text wasn't sure about can't be recorded as a name, medicine, pharmacy or number | `agent.stt_node`, `agent.check_turn` |
 
 ## Run it
 
@@ -40,7 +53,7 @@ docker compose up -d                                   # HAPI FHIR on :8080
 uv run python scripts/seed.py --reset                  # fake clinic: 3 doctors, 14 days of slots, 18 patients
 uv run uvicorn clinic_agent.api:app --port 8791        # Clinic API + dashboard on http://127.0.0.1:8791
 uv run python -m clinic_agent.agent dev                # voice worker (needs LiveKit + Deepgram keys)
-uv run python evals/sim.py                             # simulated callers, 10 scenarios x 3 runs
+LABEL=v5 scripts/eval_vertex.sh                        # simulated callers, 27 scenarios x 3 runs, clinic clock pinned
 ```
 
 Secrets are read from `~/.config/clinic-voice-agent/.env` (LiveKit, Deepgram, OpenRouter). Never commit them.
@@ -48,6 +61,9 @@ Secrets are read from `~/.config/clinic-voice-agent/.env` (LiveKit, Deepgram, Op
 ## Not built yet (known gaps)
 
 - Real phone line (LiveKit SIP + Twilio), real warm transfer, a real EHR (athena, eCW, Epic sandbox) adapter.
+- A live insurance eligibility check (X12 270/271 through a clearinghouse): `check_insurance` only checks the carrier
+  against the clinic's list. No e-prescribing: a refill is a task for the doctor's team. No holiday calendar.
+- The speech-to-text confidence threshold for "unclear audio" (0.6) is untuned; evals simulate low confidence.
 - Strong verification for sensitive requests (a link texted to the number on file, or a callback).
 - HIPAA for real patients: BAAs with every vendor (cloud, telephony, STT, TTS, LLM), encryption at rest,
   access control on the dashboard, retention rules for transcripts. This demo uses fake data only.

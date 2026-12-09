@@ -8,6 +8,8 @@ from . import config
 
 
 def now() -> datetime:
+    if config.CLINIC_NOW:  # pinned clock for reproducible evals
+        return datetime.fromisoformat(config.CLINIC_NOW).replace(tzinfo=config.CLINIC_TZ)
     return datetime.now(config.CLINIC_TZ)
 
 
@@ -42,6 +44,29 @@ def is_open_day(d: date) -> bool:
     return d.weekday() in config.OPEN_DAYS
 
 
+def is_open(at: datetime | None = None) -> bool:
+    at = (at or now()).astimezone(config.CLINIC_TZ)
+    return any(h1 <= at.hour < h2 for h1, h2 in config.HOURS.get(at.weekday(), []))
+
+
+def next_opening(at: datetime | None = None) -> datetime:
+    """The next time the clinic opens (after `at`)."""
+    at = (at or now()).astimezone(config.CLINIC_TZ)
+    for i in range(8):
+        d = at.date() + timedelta(days=i)
+        for h1, _ in config.HOURS.get(d.weekday(), []):
+            t = datetime.combine(d, time(h1), config.CLINIC_TZ)
+            if t > at:
+                return t
+    raise ValueError("no opening hours configured")
+
+
+def open_state(at: datetime | None = None) -> str:
+    """'open' or 'closed, opens again Monday the 14th of December at 9 am' (goes into the prompt at call start)."""
+    at = at or now()
+    return "open" if is_open(at) else f"closed, opens again {spoken(next_opening(at), at)}"
+
+
 def calendar_block(ref: datetime | None = None) -> str:
     """The small calendar put into the prompt at the start of each call. Weeks are labelled by code,
     so 'next week' means the same thing on every call."""
@@ -57,7 +82,8 @@ def calendar_block(ref: datetime | None = None) -> str:
             d = monday + timedelta(days=7 * w + i)
             if d < today:
                 continue
-            tag = "" if is_open_day(d) else " (closed)"
+            hours = config.HOURS.get(d.weekday(), [])
+            tag = " (closed)" if not hours else " (morning only)" if max(h2 for _, h2 in hours) <= 12 else ""
             days.append(f"{d:%a %-d %b} = {d.isoformat()}{tag}")
         if days:
             lines.append(f"{label}: " + ", ".join(days))

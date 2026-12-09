@@ -5,6 +5,8 @@ Tricky cases on purpose:
 - two different patients named Maria Garcia with the same date of birth (needs a phone to tell apart)
 - Siobhan O'Neill (speech-to-text will misspell it)
 - Priya Shah has an appointment tomorrow-ish to reschedule
+- Olivia Davis has one later today (inside the 24-hour cutoff: can't be changed by phone)
+- Dr. Mehta also works Saturday mornings; the others don't
 
 Usage: uv run python scripts/seed.py [--reset]
 """
@@ -19,7 +21,7 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from clinic_agent import config  # noqa: E402
+from clinic_agent import config, timeutil  # noqa: E402
 
 TAG = {"system": "urn:clinic-voice-agent", "code": "demo-seed"}
 
@@ -31,10 +33,11 @@ DOCTORS = [
 # What each doctor does, stored in the EHR as a FHIR PractitionerRole (specialty is standard FHIR; the visit types
 # and ages they see are extensions). key -> (specialty, visit types, min age, max age)
 ROLES = {
-    "mehta": ("Family medicine, adults", ["sick visit", "follow-up", "chronic care", "annual physical"], 18, 120),
-    "carter": ("Internal medicine, adults", ["sick visit", "follow-up", "annual physical", "lab review"], 18, 120),
-    "alvarez": ("Pediatrics and women's health", ["sick visit", "follow-up", "well-child", "women's health"], 0, 120),
+    "mehta": ("Family medicine, adults", ["new patient", "sick visit", "follow-up", "chronic care", "annual physical"], 18, 120),
+    "carter": ("Internal medicine, adults", ["new patient", "sick visit", "follow-up", "annual physical", "lab review"], 18, 120),
+    "alvarez": ("Pediatrics and women's health", ["new patient", "sick visit", "follow-up", "well-child", "women's health"], 0, 120),
 }
+WORKS_SATURDAY = {"mehta"}
 EXT = "urn:clinic-voice-agent:fhir"
 
 # key, given, family, birthDate, phone, usual doctor
@@ -61,7 +64,7 @@ PATIENTS = [
 ]
 
 
-def next_open_day(d: date, n: int = 1) -> date:
+def next_weekday(d: date, n: int = 1) -> date:
     while n:
         d += timedelta(days=1)
         if d.weekday() < 5:
@@ -69,12 +72,12 @@ def next_open_day(d: date, n: int = 1) -> date:
     return d
 
 
-def slot_times(start_day: date, days: int):
+def slot_times(start_day: date, days: int, saturday: bool):
     for i in range(days):
         d = start_day + timedelta(days=i)
-        if d.weekday() not in config.OPEN_DAYS:
+        if d.weekday() == 5 and not saturday:
             continue
-        for h1, h2 in config.OPEN_HOURS:
+        for h1, h2 in config.HOURS.get(d.weekday(), []):
             t = datetime.combine(d, time(h1), config.CLINIC_TZ)
             while t.hour < h2:
                 yield t, t + timedelta(minutes=config.SLOT_MINUTES)
@@ -103,13 +106,17 @@ def main() -> None:
     if args.reset:
         # Appointments the agent created carry our idempotency identifier: mark them cancelled. The seed below
         # re-PUTs every slot and seeded appointment, which restores their original state.
-        r = http.get("/Appointment", params={"identifier": f"{config.IDENTIFIER_SYSTEM}|", "_count": 500})
-        made = [e["resource"] for e in r.json().get("entry", [])]
-        for a in made:
-            if a.get("status") != "cancelled":
-                a["status"] = "cancelled"
-                http.put(f"/Appointment/{a['id']}", json=a).raise_for_status()
-        print("reset: cancelled", len(made), "agent-made appointments")
+        # Patients registered on calls (and their Coverage) can't be deleted while appointments point at them:
+        # retire them instead (Patient.active = false, Coverage cancelled); lookups skip inactive patients.
+        retire = {"Appointment": ("status", "cancelled"), "Patient": ("active", False), "Coverage": ("status", "cancelled")}
+        for rtype, (field, value) in retire.items():
+            r = http.get(f"/{rtype}", params={"identifier": f"{config.IDENTIFIER_SYSTEM}|", "_count": 500})
+            made = [e["resource"] for e in r.json().get("entry", [])]
+            for x in made:
+                if x.get(field) != value:
+                    x[field] = value
+                    http.put(f"/{rtype}/{x['id']}", json=x).raise_for_status()
+            print(f"reset: retired {len(made)} agent-made {rtype} resources")
 
     entries = []
     for key, given, family in DOCTORS:
@@ -130,7 +137,7 @@ def main() -> None:
     patients = PATIENTS + ([("p19", "Elena", "Novak", "1990-03-14", "+1 617 555 0119", "mehta")] if args.demo_caller else [])
     for key, given, family, dob, phone, doc in patients:
         entries.append(put("Patient", key, {
-            "name": [{"given": [given], "family": family}], "birthDate": dob,
+            "active": True, "name": [{"given": [given], "family": family}], "birthDate": dob,
             "telecom": [{"system": "phone", "value": phone, "use": "mobile"}],
             "generalPractitioner": [{"reference": f"Practitioner/dr-{doc}"}],
         }))
@@ -138,11 +145,11 @@ def main() -> None:
     r.raise_for_status()
     print("people + schedules:", len(entries))
 
-    today = datetime.now(config.CLINIC_TZ).date()
+    today = timeutil.now().date()
     slot_entries = []
     slots: dict[tuple[str, datetime], str] = {}
     for key, _, _ in DOCTORS:
-        for s, e in slot_times(today, config.BOOKING_HORIZON_DAYS + 7):
+        for s, e in slot_times(today, config.BOOKING_HORIZON_DAYS + 7, key in WORKS_SATURDAY):
             sid = f"slot-{key}-{s:%Y%m%d%H%M}"
             slots[(key, s)] = sid
             slot_entries.append(put("Slot", sid, {
@@ -154,7 +161,7 @@ def main() -> None:
         r.raise_for_status()
     print("slots:", len(slot_entries))
 
-    d1, d2, d3 = next_open_day(today), next_open_day(today, 2), next_open_day(today, 3)
+    d1, d2, d3 = next_weekday(today), next_weekday(today, 2), next_weekday(today, 3)
     tz = config.CLINIC_TZ
     booked = [
         # (appointment id, patient, doctor, start, visit type)
@@ -168,6 +175,8 @@ def main() -> None:
         *[(f"appt-fill-{h}{m}", "p13", "mehta", datetime.combine(d3, time(h, m), tz), "follow-up")
           for h in (9, 10, 11) for m in (0, 30)],
     ]
+    if today.weekday() < 5:  # later today, inside the cutoff (evals pin the clock to a weekday at 8 am)
+        booked.append(("appt-olivia", "p18", "alvarez", datetime.combine(today, time(16, 0), tz), "follow-up"))
     entries = []
     for aid, pid, doc, start, vtype in booked:
         sid = slots[(doc, start)]

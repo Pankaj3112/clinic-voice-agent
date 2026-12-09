@@ -1,11 +1,13 @@
-"""Argument grounding (v3): a date of birth or phone number the agent passes to find_patient must appear in what
-the caller actually said. Stops the model filling in a birthday or phone the caller never gave (finding 4).
+"""Argument grounding: values the agent passes to a tool must appear in what the caller actually said. v3: the date
+of birth and phone for find_patient (stops the model filling in a birthday the caller never gave, finding 4). v5: the
+medicine and pharmacy for a refill, and every phone or fax number the caller gave must reach the front-desk ticket.
 
 Lenient on purpose: it only asks "were these numbers said somewhere?", in digits ("3/14/1990", "March 14th 1990")
 or words ("march fourteenth nineteen ninety", "nineteen eighty five", "eight five seven, five five five...")."""
 
 from __future__ import annotations
 
+import difflib
 import re
 from datetime import date
 
@@ -116,3 +118,32 @@ def _digit_stream(text: str) -> str:
 def said_phone(turns: list[str], phone: str) -> bool:
     want = re.sub(r"\D", "", phone)[-7:]
     return len(want) == 7 and any(want in _digit_stream(t) for t in turns)
+
+
+def phone_numbers(text: str) -> list[str]:
+    """Phone or fax numbers said in one turn: runs of 10+ spoken or written digits ("six one seven, 555 0199")."""
+    out, run = [], []
+    toks = _tokens(text)
+    for i, t in enumerate(toks):
+        if t.isdigit() or t in UNITS or t in TENS or t == "double":
+            run.append(t)
+            continue
+        if run:
+            out.append(_digit_stream(" ".join(run)))
+            run = []
+    if run:
+        out.append(_digit_stream(" ".join(run)))
+    return [d[-10:] for d in out if len(d) >= 10]
+
+
+def similar(a: str, b: str) -> bool:
+    """Same word, allowing small speech-to-text misspellings (4+ letters)."""
+    return a == b or (len(a) >= 4 and len(b) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8)
+
+
+def said_words(turns: list[str], phrase: str) -> bool:
+    """Were the words of `phrase` (a medicine, a pharmacy) said by the caller? Loose, for speech-to-text spellings:
+    every word of 3+ letters must be close to a word the caller said ("lisinopril" vs "lisinoprill")."""
+    said = {w for t in turns for w in re.findall(r"[a-z]+", t.lower())}
+    words = [w for w in re.findall(r"[a-z]+", phrase.lower()) if len(w) >= 3 and w not in ("the", "and", "one")]
+    return bool(words) and all(any(similar(w, s) for s in said) for w in words)

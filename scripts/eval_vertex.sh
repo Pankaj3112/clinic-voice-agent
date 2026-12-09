@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # One eval pass on Vertex : restart the API with the given flags, run all scenarios.
-# Usage: LABEL=v3-vertex GROUNDING_CHECK=1 scripts/eval_vertex.sh
+# The clinic clock is pinned to next Monday 9 am (both the API and the harness), so results don't depend on the day.
+# Usage: LABEL=v5 scripts/eval_vertex.sh        (RUNS=1, SCEN="-s refill -s records_fax_deadline" to narrow it)
 set -u
 cd "$(dirname "$0")/.."
 export LLM_BACKEND=vertex GCP_PROJECT=your-gcp-project GCP_LOCATION=global
+export CLINIC_NOW=${CLINIC_NOW:-$(date -d "next monday" +%Y-%m-%dT09:00)}
 for p in $(pgrep -f "uvicorn clinic_agent.api:app"); do [ "$(cat /proc/$p/comm)" != bash ] && kill "$p"; done
 sleep 2
 nohup uv run uvicorn clinic_agent.api:app --port 8791 > "logs/api-$LABEL.log" 2>&1 &

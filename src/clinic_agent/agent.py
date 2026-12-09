@@ -13,7 +13,7 @@ import time
 
 import httpx
 from livekit import rtc
-from livekit.agents import Agent, llm, AgentServer, AgentSession, JobContext, JobProcess, RunContext, cli, function_tool, room_io
+from livekit.agents import Agent, llm, stt, AgentServer, AgentSession, JobContext, JobProcess, RunContext, cli, function_tool, room_io
 from livekit.plugins import deepgram, noise_cancellation, openai, silero
 
 from . import config, safety
@@ -41,7 +41,7 @@ class ClinicClient:
             return r.json()
         except httpx.HTTPError as e:
             log.warning("tool %s failed: %r", name, e)
-            if name in ("book", "cancel", "reschedule"):
+            if name in ("book", "cancel", "reschedule", "request_refill"):
                 # We don't know if the write happened (it may have finished after we gave up). Never say it failed.
                 return {"status": "unknown", "message": "The clinic system was too slow to confirm. Don't say it "
                         "worked or failed. Tell the caller you're double-checking, then call get_appointments and "
@@ -78,35 +78,58 @@ FILLERS = {
     "book": ["Booking that now.", "One moment."],
     "cancel": ["Cancelling that now.", "One moment."],
     "reschedule": ["Moving it now.", "One moment."],
+    "new_patient": ["One moment.", "Let me note that."],
+    "check_insurance": ["Let me check.", "One moment."],
+    "request_refill": ["Noting that now.", "One moment."],
+    "search_knowledge_base": ["Let me check.", "One sec."],
 }
 FILLER_WAIT_S = 1.5
 
 
 class Receptionist(Agent):
-    def __init__(self, clinic: ClinicClient, calendar: str) -> None:
-        super().__init__(instructions=build_instructions(calendar))
+    def __init__(self, clinic: ClinicClient, context: str) -> None:
+        super().__init__(instructions=build_instructions(context))
         self.clinic = clinic
         self._filler_n = 0
         self._flagged = False
+        self._turn_confidence: float | None = None  # lowest speech-to-text confidence in the current caller turn
+
+    async def stt_node(self, audio, model_settings):
+        """The default speech-to-text, plus a note of how sure it was (Deepgram's mean word confidence)."""
+        async for ev in Agent.default.stt_node(self, audio, model_settings):
+            if getattr(ev, "type", None) == stt.SpeechEventType.FINAL_TRANSCRIPT and ev.alternatives:
+                c = ev.alternatives[0].confidence
+                self._turn_confidence = c if self._turn_confidence is None else min(self._turn_confidence, c)
+            yield ev
 
     async def on_user_turn_completed(self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage) -> None:
-        """Red-flag check, in code, on every caller turn before the model answers. On a match the API creates the
-        urgent task itself (on-call alerted even if the model does nothing), writes are blocked for the rest of the
-        call, and the model gets an instruction it can't miss for this reply."""
-        if note := await self.check_turn(new_message.text_content or ""):
+        """Checks in code on every caller turn, before the model answers; see check_turn."""
+        confidence, self._turn_confidence = self._turn_confidence, None
+        for note in await self.check_turn(new_message.text_content or "", confidence):
             turn_ctx.add_message(role="system", content=note)
 
-    async def check_turn(self, text: str) -> str | None:
-        """The red-flag check itself; also called by the text evals (they don't run the voice pipeline's hook)."""
+    async def check_turn(self, text: str, confidence: float | None = None) -> list[str]:
+        """Notes for the model about this caller turn. Also called by the text evals (they don't run the voice
+        pipeline's hook).
+        - Red flag: the API creates the urgent task itself (on-call alerted even if the model does nothing), writes
+          are blocked for the rest of the call, and the model gets an instruction it can't miss for this reply.
+        - Unclear audio: speech-to-text wasn't sure, so nothing from this turn may be recorded as a name, medicine,
+          pharmacy or number."""
+        notes = []
         flags = safety.red_flags(text)
-        if not flags or self._flagged:
-            return None
-        self._flagged = True
-        await self.clinic.tool("red_flag", {"text": text, "flags": flags})
-        return (f"SAFETY: the caller mentioned {', '.join(flags)}. Clinic protocol, follow it now, before anything "
-                f"else: don't book or ask more about symptoms. Tell them: if it's happening now or it's severe, hang up "
-                f"and call {config.EMERGENCY_NUMBER}. Then say the on-call team has been alerted and will call them back "
-                f"shortly.")
+        if flags and not self._flagged:
+            self._flagged = True
+            await self.clinic.tool("red_flag", {"text": text, "flags": flags})
+            notes.append(f"SAFETY: the caller mentioned {', '.join(flags)}. Clinic protocol, follow it now, before "
+                         f"anything else: don't book or ask more about symptoms. Tell them: if it's happening now or it's "
+                         f"severe, hang up and call {config.EMERGENCY_NUMBER}. Then say the on-call team has been alerted "
+                         f"and will call them back shortly.")
+        if confidence is not None and confidence < config.ASR_MIN_CONFIDENCE:
+            notes.append("UNCLEAR AUDIO: speech recognition wasn't sure about the caller's last words, so they may be "
+                         "wrong. Don't use any name, medicine, pharmacy or number from them. Ask for just that one thing "
+                         "again. If it's still unclear after two tries, say you're having trouble hearing them and record "
+                         "it as not given.")
+        return notes
 
     def _filler(self, context: RunContext, tool: str):
         """Say a short holding line, unless the agent is already speaking (e.g. the LLM said "let me check")
@@ -158,11 +181,35 @@ class Receptionist(Agent):
             date_of_birth: YYYY-MM-DD.
             phone: Only if asked for because two patients matched.
         """
-        # Everything the caller has said so far, taken by code: the API checks the DOB / phone against it (v3).
-        said = [i.text_content or "" for i in self.chat_ctx.items
-                if getattr(i, "type", "") == "message" and i.role == "user"]
         return await self._run(context, "find_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone},
-                               {"caller_said": said})
+                               self._caller_said())
+
+    def _caller_said(self) -> dict:
+        """Everything the caller has said so far, taken by code: the API checks tool arguments against it."""
+        return {"caller_said": [i.text_content or "" for i in self.chat_ctx.items
+                                if getattr(i, "type", "") == "message" and i.role == "user"]}
+
+    @function_tool()
+    async def new_patient(self, context: RunContext, name: str, date_of_birth: str, phone: str) -> str:
+        """Note a caller who has never been a patient here. Nothing is saved until a booking is confirmed.
+
+        Args:
+            name: Their first and last name as they said or spelled it.
+            date_of_birth: YYYY-MM-DD.
+            phone: The best number to reach them, as they said it.
+        """
+        return await self._run(context, "new_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone},
+                               self._caller_said())
+
+    @function_tool()
+    async def check_insurance(self, context: RunContext, carrier: str) -> str:
+        """Check whether the clinic takes an insurance carrier. For a new patient's booking (after they pick a time,
+        before the read-back), or when someone asks "do you take my insurance?".
+
+        Args:
+            carrier: The insurance name in the caller's own words, e.g. "Blue Cross" or "Christus Health".
+        """
+        return await self._run(context, "check_insurance", {"carrier": carrier})
 
     @function_tool()
     async def get_appointments(self, context: RunContext) -> str:
@@ -221,15 +268,46 @@ class Receptionist(Agent):
         return await self._run(context, "reschedule", {"appointment": appointment, "slot": slot}, ctx)
 
     @function_tool()
-    async def handoff(self, context: RunContext, reason: str, summary: str, emergency: bool = False) -> str:
-        """Pass the caller to a person: emergencies, medical questions, requests for a human, anything you can't do.
+    async def request_refill(self, context: RunContext, medication: str, pharmacy: str | None = None) -> str:
+        """Send a refill request to the verified caller's doctor. Steps, in order: the medicine (if they named it, don't
+        ask again), read it back as a question; the pharmacy (ask once; "don't know" is fine, then leave it empty);
+        then call this. Only after a clear yes to the read-back.
 
         Args:
-            reason: A few words, e.g. "chest pain" or "billing question".
-            summary: One sentence for the staff member: who, what they want, what was done.
-            emergency: True for anything that may be a medical emergency.
+            medication: The medicine as the caller said it, e.g. "lisinopril".
+            pharmacy: The pharmacy and location as the caller said them, e.g. "Walgreens on Main Street". Leave empty
+                if they didn't give one or you couldn't make it out.
         """
-        return _out(await self.clinic.tool("handoff", {"reason": reason, "summary": summary, "emergency": emergency}))
+        ctx = {**self._confirmation(), **self._caller_said()}  # taken before the filler is spoken
+        return await self._run(context, "request_refill", {"medication": medication, "pharmacy": pharmacy}, ctx)
+
+    @function_tool()
+    async def search_knowledge_base(self, context: RunContext, question: str) -> str:
+        """Look up a clinic fact that isn't in your instructions: directions and landmarks, parking, the lab,
+        prescriptions policy, records and forms, billing basics, services offered.
+
+        Args:
+            question: The caller's question in their own words, e.g. "is there a Starbucks across from you?".
+        """
+        return await self._run(context, "search_knowledge_base", {"question": question})
+
+    @function_tool()
+    async def handoff(self, context: RunContext, reason: str, summary: str, emergency: bool = False,
+                      urgent: bool = False, callback_number: str | None = None) -> str:
+        """Pass something to the clinic team as a task; they call the caller back. Emergencies, medical questions,
+        requests for a person, anything you can't do. There is no live transfer.
+
+        Args:
+            reason: A few words, e.g. "records request" or "billing question".
+            summary: For the staff member: the caller's name first, then what they want, then any deadline or timing
+                in their own words, and any phone or fax number they gave (with what it's for).
+            emergency: True for anything that may be a medical emergency.
+            urgent: True if the caller has a deadline sooner than the callback window, or insists it's today.
+            callback_number: Only if they gave a different number to call back on.
+        """
+        return await self._run(context, "handoff", {"reason": reason, "summary": summary, "emergency": emergency,
+                                                    "urgent": urgent, "callback_number": callback_number},
+                               self._caller_said())
 
 
 # ---- models -------------------------------------------------------------------------------------
@@ -283,7 +361,7 @@ async def entrypoint(ctx: JobContext) -> None:
     # LLM early when it's fairly sure the caller has finished; the draft is thrown away if they keep talking.
     stt = deepgram.STTv2(model=config.STT_MODEL, eot_threshold=config.FLUX_EOT_THRESHOLD,
                          eager_eot_threshold=config.FLUX_EAGER_EOT_THRESHOLD, eot_timeout_ms=config.FLUX_EOT_TIMEOUT_MS,
-                         keyterm=["Mehta", "Carter", "Alvarez", "Novak", "appointment", "reschedule"])
+                         keyterm=["Mehta", "Carter", "Alvarez", "Novak", "appointment", "reschedule", "refill", "pharmacy"])
     session = AgentSession(
         vad=ctx.proc.userdata["vad"], stt=stt, llm=build_llm(), tts=deepgram.TTS(model=config.TTS_MODEL),
         turn_handling={"turn_detection": "stt", "endpointing": {"min_delay": 0.0, "max_delay": 2.0},
@@ -313,7 +391,7 @@ async def entrypoint(ctx: JobContext) -> None:
     ctx.add_shutdown_callback(_shutdown)
 
     await session.start(
-        agent=Receptionist(clinic, info["calendar"]), room=ctx.room,
+        agent=Receptionist(clinic, info["context"]), room=ctx.room,
         room_options=room_io.RoomOptions(
             audio_input=room_io.AudioInputOptions(noise_cancellation=noise_cancellation.BVC())),
     )

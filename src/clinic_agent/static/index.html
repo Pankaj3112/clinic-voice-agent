@@ -239,7 +239,7 @@ function slotChips(slots) {  // group by day: "Mon 7 Dec  9 am · 2 pm"
 }
 
 /* ---------- steps ---------- */
-const WRITES = new Set(['book', 'cancel', 'reschedule']);
+const WRITES = new Set(['book', 'cancel', 'reschedule', 'request_refill']);
 function describe(a) {
   // -> [dot, title, note, noteClass, details html]
   const r = a.result || {}, g = a.args || {}, st = a.status, yes = g.classifier;
@@ -254,20 +254,32 @@ function describe(a) {
     case 'find_patient:locked': return ['bad', 'Verification locked', 'code check', 'guard', 'Three failed tries. Only a handoff is possible now.'];
     case 'get_appointments:ok': return ['info', `Checked appointments <span class="t2">· ${ups.map(x => compact(x.when)).join(', ') || 'none'}</span>`, '', '', ups.map(x => `${esc(x.label)} · ${esc(x.when)}`).join('<br>') || 'None upcoming.'];
     case 'find_slots:ok': return ['info', `${r.none_in_window ? 'Nothing free then · nearest:' : 'Offered'}${g.visit_type ? ` <span class="t2">${esc(g.visit_type)}</span>` : ''} ${slotChips(r.slots || [])}`, '', '', (r.slots || []).map(s => `${esc(s.when)} · ${esc(s.doctor)}`).join('<br>')];
-    case 'book:booked': return ['ok', `Booked <b>${compact(r.when)}</b> <span class="t2">· ${esc(r.doctor)}</span>`, 'EHR', 'ok', `${esc(r.when)} with ${esc(r.doctor)}.${quote}`];
-    case 'cancel:cancelled': return ['ok', `Cancelled <span class="was">${compact(r.when)}</span> <span class="t2">· ${esc(r.doctor)}</span>`, 'EHR', 'ok', `${esc(r.when)} with ${esc(r.doctor)}${r.late_cancellation ? ' (late cancellation)' : ''}.${quote}`];
+    case 'new_patient:ok': return ['info', `New patient <b>${esc(g.name)}</b> <span class="t2">· saved only when a booking is confirmed</span>`, '', '', `Born ${esc(g.date_of_birth)}, phone ${esc(g.phone)}. Nothing is written to the EHR yet.`];
+    case 'new_patient:existing_patient': return ['guard', 'Already a patient', 'code check', 'guard', 'Same name and birthday as an existing patient, so Nora verifies them instead of creating a duplicate.'];
+    case 'new_patient:not_said': return ['guard', 'Stopped a guessed detail', 'code check', 'guard', esc(r.message)];
+    case 'check_insurance:accepted': return ['ok', `Insurance <b>${esc(r.carrier)}</b> <span class="t2">· in network</span>`, 'lookup', '', `Caller said “${esc(g.carrier)}”. Checked against the clinic's list in code, not by the model.`];
+    case 'check_insurance:not_accepted': return ['guard', `Insurance <b>${esc(g.carrier)}</b> <span class="t2">· not in network, self-pay</span>`, 'lookup', 'guard', 'The caller decides whether to go ahead as self-pay.'];
+    case 'book:insurance_needed': return ['guard', 'Held the booking <span class="t2">· insurance not checked yet</span>', 'code check', 'guard', 'New patients: time picked, then insurance, then read-back and yes, then the EHR write.'];
+    case 'book:booked': return ['ok', `${r.new_patient ? 'Registered + booked' : 'Booked'} <b>${compact(r.when)}</b> <span class="t2">· ${esc(r.doctor)}</span>`, 'EHR', 'ok', `${r.new_patient ? 'New patient and their insurance (FHIR Patient + Coverage) created, then ' : ''}${esc(r.when)} with ${esc(r.doctor)}.${quote}`];
+    case 'cancel:cancelled': return ['ok', `Cancelled <span class="was">${compact(r.when)}</span> <span class="t2">· ${esc(r.doctor)}</span>`, 'EHR', 'ok', `${esc(r.when)} with ${esc(r.doctor)}.${quote}`];
     case 'reschedule:rescheduled': return ['ok', `Moved <span class="was">${compact(r.old_cancelled)}</span><span class="arr">→</span><b>${compact(r.new?.when)}</b>`, 'EHR', 'ok', `New one booked first (${esc(r.new?.when)}), then the old one (${esc(r.old_cancelled)}) cancelled.${quote}`];
     case 'reschedule:partial': return ['bad', 'New time booked, old one still open', 'front desk task', '', 'The front desk will cancel the old one.'];
     case 'red_flag:flagged': return ['bad', `Red flag: <b>${esc((g.flags || []).join(', '))}</b> <span class="t2">· on-call alerted, booking locked</span>`, 'code check', 'guard', `Caller said: “${esc(g.text)}”. The clinic's red-flag list matched, so code created an urgent task for the on-call team and blocked any booking for the rest of this call. The model was told to give the emergency script.`];
     case 'handoff:emergency': return ['bad', 'Emergency handoff', 'told to call 911', '', esc(g.summary)];
-    case 'handoff:transferring': return ['info', 'Transferred to the front desk', '', '', esc(g.summary)];
-    case 'handoff:callback': return ['info', 'Callback booked for the front desk', '', '', esc(g.summary)];
+    case 'handoff:queued': return ['info', `Passed to the team${r.urgent ? ' <span class="t2">· urgent</span>' : ''}`, 'task', '', esc(g.summary)];
+    case 'handoff:missing_details': return ['guard', 'Held the handoff <span class="t2">· a number the caller gave was missing</span>', 'code check', 'guard', `Summary was: “${esc(g.summary)}”. Every phone or fax number the caller gave must reach the team.`];
+    case 'request_refill:requested': return ['ok', `Refill request <b>${esc(r.medication)}</b> <span class="t2">· ${esc(r.pharmacy)}</span>`, 'task', 'ok', `Sent to the doctor's team as a task. Never told the caller it was sent or approved.${quote}`];
+    case 'request_refill:needs_visit': return ['guard', `Controlled medicine <span class="t2">· ${esc(g.medication)} needs a visit</span>`, 'code check', 'guard', esc(r.message)];
+    case 'request_refill:not_said': return ['guard', 'Stopped a guessed medicine', 'code check', 'guard', esc(r.message)];
+    case 'search_knowledge_base:found': return ['info', `Looked up <span class="t2">· “${esc(g.question)}”</span>`, 'knowledge base', '', esc(r.answer)];
+    case 'search_knowledge_base:not_found': return ['guard', `Not in the clinic's info <span class="t2">· “${esc(g.question)}”</span>`, 'didn\'t guess', 'guard', 'The knowledge base doesn\'t say, so Nora won\'t confirm or deny it.'];
   }
   if (WRITES.has(a.tool) && st === 'not_confirmed') {
     const why = r.verdict === 'no_readback' ? 'Nora hadn\'t read this exact change back and asked yet.' : `The reply wasn't a clear yes${yes ? ` (${esc(yes.verdict)})` : ''}.`;
     return ['guard', `Held the ${esc(a.tool)} <span class="t2">· ${r.verdict === 'no_readback' ? 'not read back yet' : 'no clear yes yet'}</span>`, 'code check', 'guard', `Nothing changed. ${why}${quote}`];
   }
   if (st === 'unknown') return ['guard', 'Slow system, double-checking', '', '', esc(r.message)];
+  if (st === 'not_allowed') return ['guard', `${esc(a.tool)} refused <span class="t2">· too close to the appointment</span>`, 'code check', 'guard', 'Changes inside 24 hours are handled by the clinic: no times offered, a task instead.'];
   if (st === 'blocked_safety') return ['guard', `${esc(a.tool)} blocked <span class="t2">· emergency path</span>`, 'code check', 'guard', 'After a red flag, nothing can be booked on this call.'];
   if (st === 'wrong_doctor') return ['guard', `That doctor doesn't do this visit <span class="t2">· ${esc(g.visit_type)}</span>`, 'routing', 'guard', esc(r.message)];
   if (st === 'slot_taken') return ['bad', 'That time was just taken', '', '', 'Someone else booked it first.'];
@@ -319,7 +331,7 @@ function renderChange(data) {
 
 function renderInbox(data) {
   const mine = data.tasks.filter(t => t.call_id === data.call_id);
-  const html = mine.length ? `<div class="lede" style="margin:0">For the front desk</div>` + mine.map(t => `<div class="task"><div class="k ${t.kind === 'emergency' ? 'emergency' : ''}">${esc(t.kind)} · ${esc(t.reason)}</div><div class="s">${esc(t.summary)}</div></div>`).join('') : '';
+  const html = mine.length ? `<div class="lede" style="margin:0">For the front desk</div>` + mine.map(t => `<div class="task"><div class="k ${t.kind === 'emergency' ? 'emergency' : ''}">${esc(t.kind)}${t.urgent ? ' · urgent' : ''} · ${esc(t.reason)}</div><div class="s">${esc(t.summary)}</div></div>`).join('') : '';
   if ($('inbox').dataset.h !== html) { $('inbox').dataset.h = html; $('inbox').innerHTML = html; }
 }
 

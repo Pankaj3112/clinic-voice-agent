@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from . import config, timeutil
 from .ehr import EHRError, FhirEHR
-from .service import Receptionist, clinic_open
+from .service import Receptionist
 from .store import Store
 
 STATIC = Path(__file__).parent / "static"
@@ -31,10 +31,13 @@ desk = Receptionist(ehr, store)
 app = FastAPI(title="clinic-voice-agent", docs_url="/docs", redoc_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
-# Tools the LLM may call. Write tools get `ctx` (the read-back and the caller's reply) from the worker's code.
-TOOLS = {"find_patient", "get_appointments", "find_slots", "book", "cancel", "reschedule", "handoff",
+# Tools the LLM may call. Some get `ctx` from the worker's code, never from the LLM: the read-back and the caller's
+# reply (writes), and everything the caller said (argument grounding).
+TOOLS = {"find_patient", "new_patient", "get_appointments", "find_slots", "check_insurance", "book", "cancel",
+         "reschedule", "request_refill", "search_knowledge_base", "handoff",
          "red_flag"}  # red_flag is called by the worker's code, never offered to the model
-WRITES = {"book", "cancel", "reschedule"}
+WRITES = {"book", "cancel", "reschedule", "request_refill"}  # need a read-back and a yes
+TAKES_CTX = WRITES | {"find_patient", "new_patient", "handoff"}
 
 
 class ToolCall(BaseModel):
@@ -54,9 +57,9 @@ async def start_call(body: CallStart) -> dict:
         doctors = await desk.doctors_block()
     except EHRError:
         doctors = ""
-    return {"call_id": call_id, "calendar": timeutil.calendar_block() + ("\n\n" + doctors if doctors else ""),
-            "clinic": config.CLINIC_NAME,
-            "clinic_open": clinic_open()}
+    # The per-call facts that go into the prompt (dynamic variables): date calendar, clinic directory, doctors.
+    context = "\n\n".join(x for x in (timeutil.calendar_block(), desk.directory_block(), doctors) if x)
+    return {"call_id": call_id, "context": context, "clinic": config.CLINIC_NAME, "clinic_open": timeutil.is_open()}
 
 
 @app.post("/api/calls/{call_id}/end")
@@ -74,7 +77,7 @@ async def call_tool(call_id: str, name: str, body: ToolCall) -> dict:
     t = time.perf_counter()
     args = dict(body.args)
     try:
-        if name in WRITES or name == "find_patient":
+        if name in TAKES_CTX:
             result = await getattr(desk, name)(call_id, **args, ctx=body.ctx)
         else:
             result = await getattr(desk, name)(call_id, **args)
@@ -118,18 +121,21 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
     except EHRError:
         r, appts = [], []
     # Staff view: show who each booking is for (first name + last initial), like a front-desk calendar.
+    def patient_of(a: dict) -> str:
+        return next((x["actor"]["reference"].split("/")[1] for x in a.get("participant", [])
+                     if x["actor"]["reference"].startswith("Patient/")), "")
+
     global _names
-    if _names is None:
+    if _names is None or any(patient_of(a) not in _names for a in appts):  # reload when a call registered someone
         try:
             _names = {p["id"]: " ".join(filter(None, [" ".join((p.get("name") or [{}])[0].get("given", [])),
                                                        ((p.get("name") or [{}])[0].get("family", "") or "")[:1] + "."]))
-                      for p in await ehr._search("/Patient", {"_count": 200})}
+                      for p in await ehr._search("/Patient", {"_count": 500})}
         except EHRError:
             _names = {}
     by_slot = {}
     for a in appts:
-        pid = next((x["actor"]["reference"].split("/")[1] for x in a.get("participant", [])
-                    if x["actor"]["reference"].startswith("Patient/")), "")
+        pid = patient_of(a)
         for s in a.get("slot", []):
             by_slot[s["reference"].split("/")[1]] = {"patient": pid, "name": (_names or {}).get(pid, ""), "id": a["id"],
                                                      "type": (a.get("appointmentType") or {}).get("text", "")}

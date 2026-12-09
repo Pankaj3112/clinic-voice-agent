@@ -19,11 +19,22 @@ CLINIC_NAME = os.environ.get("CLINIC_NAME", "Lakeside Family Clinic")
 AGENT_PERSONA = os.environ.get("AGENT_PERSONA", "Nora")
 CLINIC_TZ = ZoneInfo(os.environ.get("CLINIC_TZ", "America/New_York"))
 EMERGENCY_NUMBER = os.environ.get("EMERGENCY_NUMBER", "911")
-OPEN_DAYS = {0, 1, 2, 3, 4}  # Mon-Fri
-OPEN_HOURS = [(9, 12), (13, 17)]  # lunch 12-1
+# Opening hours by weekday (0 = Monday). Lunch 12-1 on weekdays; Saturday mornings only Dr. Mehta works (her
+# Saturday slots are the only ones in the EHR).
+HOURS = {d: [(9, 12), (13, 17)] for d in range(5)} | {5: [(9, 12)]}
+OPEN_DAYS = set(HOURS)
+HOURS_SPOKEN = "Monday to Friday 9 am to 5 pm, closed 12 to 1 for lunch; Saturday 9 am to noon (Dr. Mehta only); closed Sunday"
+CLINIC_ADDRESS = "1450 Lakeside Drive, Suite 200, Brookline, Massachusetts 02445"
+CLINIC_ADDRESS_SPOKEN = "fourteen fifty Lakeside Drive, suite two hundred, in Brookline, across from the main entrance of Lakeside Park"
+CLINIC_PHONE = "617 555 0100"
+NEW_PATIENT_PREP = ("bring a photo ID, the insurance card and a list of current medicines, and arrive 15 minutes early "
+                    "to fill in the registration forms")
 SLOT_MINUTES = 30
 MIN_NOTICE_MINUTES = 120  # no bookings that start within 2 hours
-LATE_CANCEL_HOURS = 24
+# An appointment that starts within this many hours can't be moved or cancelled by phone: the clinic handles it.
+CHANGE_CUTOFF_HOURS = 24
+# What the caller is told when a request goes to the team (there is no live transfer). Said once per call.
+CALLBACK_WINDOW = "within 24 to 48 hours"
 BOOKING_HORIZON_DAYS = 14
 PART_OF_DAY = {"morning": (8, 12), "afternoon": (12, 18), "any": (0, 24)}
 MAX_SLOTS_RETURNED = 3
@@ -38,11 +49,35 @@ VISIT_TYPES = {
     "lab review": "going over blood test or other lab results",
     "well-child": "routine check-up or vaccines for a child under 18",
     "women's health": "pap smear, contraception, pregnancy test",
+    "new patient": "first visit for someone who has never been seen here (find_slots sets it; not shown to the model)",
 }
+# Insurance carriers the clinic is in network with: canonical name -> other names callers use. Checked in code
+# (service.check_insurance), not by the model. "Depends on the plan" carriers count as accepted; the front desk
+# confirms the plan. A real clinic would also run an eligibility check (X12 270/271) through a clearinghouse here.
+INSURANCE = {
+    "Aetna": ["aetna"],
+    "Blue Cross Blue Shield": ["blue cross", "blue shield", "bcbs", "anthem"],
+    "Cigna": ["cigna"],
+    "UnitedHealthcare": ["united healthcare", "united health care", "unitedhealthcare", "united", "uhc", "optum"],
+    "Harvard Pilgrim": ["harvard pilgrim"],
+    "Tufts Health Plan": ["tufts"],
+    "Medicare": ["medicare"],
+    "MassHealth": ["masshealth", "mass health", "medicaid"],
+}
+# Medicines the clinic never renews over the phone (controlled substances): the patient needs a visit.
+NO_PHONE_REFILLS = ["oxycodone", "hydrocodone", "percocet", "vicodin", "codeine", "tramadol", "morphine",
+                    "alprazolam", "xanax", "lorazepam", "ativan", "clonazepam", "klonopin", "diazepam", "valium",
+                    "adderall", "amphetamine", "methylphenidate", "ritalin", "vyvanse", "zolpidem", "ambien"]
 # v2 (hill-climb step 1): writes need a code-checked read-back of the exact day + time. 0 reproduces v1.
 READBACK_CHECK = os.environ.get("READBACK_CHECK", "1") == "1"
 # v3 (hill-climb step 2): find_patient refuses a date of birth / phone the caller never said. 0 = v2.
 GROUNDING_CHECK = os.environ.get("GROUNDING_CHECK", "1") == "1"
+# A caller turn whose speech-to-text confidence (mean word confidence) is below this is treated as unclear.
+# Untuned: set from Deepgram's docs, not from our calls.
+ASR_MIN_CONFIDENCE = float(os.environ.get("ASR_MIN_CONFIDENCE", "0.6"))
+# Pin the clinic clock (ISO time in clinic time, e.g. 2026-12-14T08:00) so evals give the same result whatever
+# the time of day. Unset = the real clock.
+CLINIC_NOW = os.environ.get("CLINIC_NOW", "")
 
 # --- services --------------------------------------------------------------------------------
 FHIR_BASE = os.environ.get("FHIR_BASE", "http://127.0.0.1:8080/fhir")

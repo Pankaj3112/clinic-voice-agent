@@ -70,15 +70,16 @@ def _times_in(t: str) -> set[tuple[int, int]]:
     return out
 
 
-def is_readback(text: str, at: datetime, also: datetime | None = None) -> bool:
+def is_readback(text: str, at: datetime, *also: datetime | None) -> bool:
     """Is the agent's line a read-back of this one day and time, asking the caller to confirm?
     A list of options ("9, 10 or 11:30, which do you prefer?") is an offer, not a read-back: any time other than
-    the target (or, for a move, the old appointment's time) fails the check."""
+    the target fails the check, except the times in `also` (for a move, the old appointment; for a cancel, the
+    caller's other appointments, e.g. "and keep your follow-up at 10")."""
     t = (text or "").lower().replace("a.m.", "am").replace("p.m.", "pm")
     if "?" not in t:
         return False
     allowed = {((x.astimezone(config.CLINIC_TZ).hour % 12) or 12, x.astimezone(config.CLINIC_TZ).minute)
-               for x in (at, also) if x is not None}
+               for x in (at, *also) if x is not None}
     if _times_in(t) - allowed:
         return False
     at = at.astimezone(config.CLINIC_TZ)
@@ -128,18 +129,23 @@ class Receptionist:
                 "doctor": a.practitioner_name, "practitioner_id": a.practitioner_id, "visit_type": a.visit_type,
             })
             out.append({"label": label, "when": timeutil.spoken(a.start), "doctor": a.practitioner_name,
-                        "visit_type": a.visit_type, "can_change_by_phone": self._changeable(a.start)})
+                        "visit_type": a.visit_type})
         return out
 
-    @staticmethod
-    def _too_close(appt: dict, want: str) -> dict:
-        """Inside the cutoff: nothing is written; the request becomes a task for the clinic."""
+    def _too_close(self, call_id: str, appt: dict, want: str, ctx: dict | None) -> dict:
+        """Inside the cutoff: nothing is written. Code creates the task for the clinic itself, with the caller's own
+        words (a prompt rule to call handoff was skipped in 2 of 7 eval runs)."""
+        v = self._verified(call_id)
+        said = " / ".join((ctx or {}).get("caller_said", [])[-2:])
+        if not any(t["reason"] == "appointment change request" for t in self.store.call_tasks(call_id)):
+            self.store.add_task(call_id, "callback", "appointment change request",
+                                f"{v[1] if v else 'Caller'} wants their appointment on {appt['data']['when']} with "
+                                f"{appt['data']['doctor']} {want}. Caller said: \"{said[:300]}\"", v[0] if v else None)
         return {"status": "not_allowed",
-                "message": f"{appt['data']['when']} is less than {config.CHANGE_CUTOFF_HOURS} hours away, so it can't be "
-                           f"{want} by phone. Don't offer times. Call handoff (reason \"appointment change request\", "
-                           "summary: their name, what they want, any timing they gave in their own words), then say only: "
-                           "\"Changes this close to the appointment are handled by the clinic, someone will take care of "
-                           "it.\" and ask if there's anything else."}
+                "message": f"Nothing changed: {appt['data']['when']} is less than {config.CHANGE_CUTOFF_HOURS} hours away, "
+                           "so it can't be changed by phone. The clinic has the request as a task already. Don't offer "
+                           "times. Say only: \"Changes this close to the appointment are handled by the clinic, someone "
+                           "will take care of it.\" and ask if there's anything else."}
 
     async def _check_yes(self, call_id: str, action: str, ctx: dict, readback_ok: bool = True,
                          readback_hint: str = "the exact change in one sentence (day and time)") -> dict | None:
@@ -316,7 +322,8 @@ class Receptionist:
         return {"status": "flagged", "flags": flags, "task_id": tid}
 
     async def find_slots(self, call_id: str, from_date: str, to_date: str | None = None, part_of_day: str = "any",
-                         doctor: str | None = None, same_as: str | None = None, visit_type: str | None = None) -> dict:
+                         doctor: str | None = None, same_as: str | None = None, visit_type: str | None = None,
+                         ctx: dict | None = None) -> dict:
         v, new = self._verified(call_id), self.store.state(call_id, "new_patient")
         if not v and not new:
             return {"status": "not_verified", "message": "Verify the caller first (name and date of birth), or note them "
@@ -354,7 +361,7 @@ class Receptionist:
             if not a or a["kind"] != "appointment":
                 return {"status": "bad_input", "message": f"{same_as} is not one of this caller's appointments."}
             if not self._changeable(datetime.fromisoformat(a["data"]["start"])):
-                return self._too_close(a, "moved")
+                return self._too_close(call_id, a, "moved", ctx)
             practitioner_id, visit_type = a["data"]["practitioner_id"], a["data"]["visit_type"]
         if doctor and doctor.lower() not in ("any", "anyone", "any doctor"):
             docs = await self.ehr.practitioners()
@@ -489,15 +496,18 @@ class Receptionist:
             return {"status": "bad_input", "message": f"{appointment} is not one of this caller's appointments."}
         start = datetime.fromisoformat(a["data"]["start"])
         if not self._changeable(start):
-            return self._too_close(a, "cancelled")
+            return self._too_close(call_id, a, "cancelled", ctx)
         action = f"Cancel {v[1]}'s appointment on {a['data']['when']} with {a['data']['doctor']}"
-        if refused := await self._check_yes(call_id, action, ctx, is_readback(ctx.get("readback", ""), start)):
+        others = [datetime.fromisoformat(x["data"]["start"]) for x in self.store.labels(call_id, "appointment")
+                  if x["label"] != a["label"]]
+        if refused := await self._check_yes(call_id, action, ctx, is_readback(ctx.get("readback", ""), start, *others)):
             return refused
         for attempt in (1, 2):
             try:
                 await self.ehr.cancel(a["data"]["appointment_id"], "cancelled by patient on phone")
                 return {"status": "cancelled", "when": a["data"]["when"], "doctor": a["data"]["doctor"],
-                        "start": a["data"]["start"], "message": "Offer to book a new time."}
+                        "start": a["data"]["start"], "other_starts": [o.isoformat() for o in others],
+                        "message": "Offer to book a new time."}
             except EHRError:
                 await asyncio.sleep(0.3)
         tid = self.store.add_task(call_id, "cancel", "cancel failed: EHR unavailable", action, v[0])
@@ -517,7 +527,7 @@ class Receptionist:
         if not s or s["kind"] != "slot":
             return {"status": "bad_input", "message": f"{slot} was not offered on this call. Use find_slots first."}
         if not self._changeable(datetime.fromisoformat(a["data"]["start"])):
-            return self._too_close(a, "moved")
+            return self._too_close(call_id, a, "moved", ctx)
         action = (f"Move {v[1]}'s appointment from {a['data']['when']} to {s['data']['when']} "
                   f"with {s['data']['doctor']}")
         ok = is_readback(ctx.get("readback", ""), datetime.fromisoformat(s["data"]["start"]),

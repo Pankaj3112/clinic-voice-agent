@@ -29,3 +29,12 @@ def test_reschedule_mentions_old_time():
     line = "So Monday the 7th at 9 am, and I'll cancel Friday at 9:30. Shall I go ahead?"
     assert is_readback(line, MON9, FRI930)
     assert not is_readback(line, MON9)
+
+
+def test_cancel_readback_may_mention_the_callers_other_appointment():
+    # Finding 7: "cancel the lab review at 3:30 and keep your follow-up at 10" is a read-back, not an offer.
+    lab, follow_up = datetime(2026, 12, 17, 15, 30, tzinfo=TZ), datetime(2026, 12, 15, 10, 0, tzinfo=TZ)
+    line = ("I will cancel your lab review on Thursday the 17th at 3:30 pm, and keep your follow-up on Tuesday the "
+            "15th at 10 am. Shall I go ahead?")
+    assert is_readback(line, lab, follow_up)
+    assert not is_readback(line, lab)

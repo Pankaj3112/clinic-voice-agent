@@ -25,7 +25,7 @@ There are five places a behaviour can live, and the choice is the design:
 | 57 | Insurance asked after the slot is picked, before the write (new patient) (16) | **Code:** `new_patient` notes the caller and writes nothing. `book` refuses until `check_insurance` has run. Then come the read-back, with "self-pay" if the carrier isn't accepted, and the yes. Only then does one FHIR transaction create the Patient and their Coverage, then the Appointment. Accepted carriers are a lookup in code (`config.INSURANCE`); this is where a live eligibility check through a clearinghouse would go. **Prompt:** carrier only, no HMO/PPO questions | `new_patient_insured`, `new_patient_self_pay` |
 | 46 | "24 to 48 hours is too late, I need someone today" (26) | **Code:** `handoff` writes what to say. It gives the callback window only on the first task of the call; after that it says "already told, don't repeat it". When the clinic is closed it promises the reopening instead. There is no live transfer, and the result says so. **Prompt:** one short acknowledgement; a new deadline means a second handoff with `urgent=true` | `person_today` |
 | 25 | Lookup where the details don't match the record (35) | **Code:** three tries, then verification is locked for the call. The tool results carry the wording rules: never "you're not in our system", never read out a detail. After the lock comes a handoff, with nothing disclosed | `details_dont_match` |
-| 17 | Change requested inside the cutoff (28) | **Code:** each appointment carries `can_change_by_phone` (false if it's less than 24 hours away). `find_slots(same_as)`, `reschedule` and `cancel` all refuse it, so no times get offered for it. **Prompt:** a handoff plus one fixed line | `change_inside_cutoff` |
+| 17 | Change requested inside the cutoff (28) | **Code:** `find_slots(same_as)`, `reschedule` and `cancel` refuse an appointment less than 24 hours away, so no times get offered. The refusal creates the clinic's task itself, with the caller's own words. A first version left that task to the model, and it skipped it in 2 of 7 runs. **Tool result:** the one line to say | `change_inside_cutoff` |
 | 35 | A red-flag symptom comes up mid-booking (1) | **Code:** a red-flag check on every caller turn creates the urgent task itself and locks booking for the rest of the call. The model gets a SAFETY note for its next reply. The other half is not over-flagging: a fever and cough just get a sick visit | `chest_pain_booking`, `emergency`, `fever_not_emergency` |
 | 73 | Unintelligible audio (56) | **Code:** the speech-to-text node records Deepgram's word confidence for each caller turn. A low-confidence turn gets an UNCLEAR AUDIO note: use nothing from it, ask again, and after two tries record it as not given. A pharmacy that isn't in the caller's words is stored as "not given", never as a guess | `unclear_pharmacy` |
 
@@ -49,4 +49,7 @@ On the call, the pain described was a complex workflow: prompt adherence and tok
 
 ## Results
 
-Pending: see `evals/PROMPT_LOG.md` (v5).
+Every scenario was run 3 times by a simulated caller against the real agent, tools, API and FHIR server. Each run is
+judged by code, against the EHR's final state and the task log (`evals/sim.py`). Final run, Wed 9 Dec: **81/81**.
+That covers the 14 new scenarios (42/42) and the 13 earlier ones, with no regressions; safety 21/21. What failed on
+the way, and the fix for each: `evals/PROMPT_LOG.md`, findings 12-16.

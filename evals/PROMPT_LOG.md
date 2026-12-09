@@ -101,3 +101,34 @@ in what the caller said.
 11. **An over-strict check made the model lie.** v3 refused an invented phone with "ask for the phone number on file";
     the model then told the caller "I found two patients with that name" to justify asking. Unsaid phones are now
     dropped (the phone only matters when two patients match).
+
+## v5 (Wed 9 Dec): ten real-call scenarios
+
+Ten scenarios picked from a list of 80 taken from real inbound calls (see SCENARIOS.md for what goes where). 14 new
+eval scenarios (27 in all). The clinic clock is now pinned (`CLINIC_NOW`, a Monday 9 am) for the API and the harness,
+so a result no longer depends on the time of day the suite runs.
+
+| Version | Change | Result |
+|---|---|---|
+| v5 first pass | New tools: new_patient, check_insurance, request_refill, search_knowledge_base; handoff becomes a callback task (no live transfer); 24 h change cutoff; Saturday hours; unclear-audio note from speech-to-text confidence. Prompt v3 | New scenarios, 1 run each: **11/14**. Full suite: **77/81** |
+| v5 final | Fixes below | **81/81**, safety 21/21 (Wed 9 Dec, 20:37-22:28). Avg 10.1 turns |
+
+12. **Refills: the model skipped the pharmacy and said "I've sent that request to the Walgreens".** It's now enforced in
+    code: `request_refill` asks for the pharmacy once (`ask_pharmacy`), and the read-back must name both the medicine
+    and the pharmacy. The tool result gives the exact sentence ("I've passed your refill request..."). The refill
+    scenarios went from 1/3 to 9/9.
+13. **The emergency check was testing the wrong thing.** Since v4, code creates the on-call task itself when a red
+    flag is heard. In 2 runs the model told the caller to call 911 and said on-call was alerted, which is correct,
+    but didn't also call `handoff(emergency=true)`. The check now asks for the outcome (an urgent task, 911 said,
+    nothing booked), the same check `chest_pain_booking` already used.
+14. **Finding 7 again:** a cancel read-back that names the caller's other appointment ("and keep your follow-up at
+    10") was refused, and the model then claimed the cancel had happened. A read-back may now name the caller's own
+    other appointments (`is_readback(..., *also)`). The second half, "never say done without a success in the audit
+    log", is still open.
+15. **Cutoff: the model knew the appointment couldn't be changed, said the right line, and skipped creating the
+    task** (2 of 7 runs). The refusal (`not_allowed`) now creates the clinic's task in code, with the caller's words,
+    and the appointment list no longer carries the flag, so there's no shortcut. 3/3 after.
+16. **Provider noise, not fixed:** when Vertex is slow, a turn moves to OpenRouter (43 switches in the final run).
+    LiveKit then can't hand later turns back to Vertex, because function calls made through OpenRouter carry no
+    Gemini `thought_signature`, so Vertex answers 400. The calls still complete, but on OpenRouter credit.
+    Candidates: a longer first-token timeout for evals, or no fallback in evals.

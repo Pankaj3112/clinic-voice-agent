@@ -63,7 +63,8 @@ class ClinicClient:
 
 
 def _out(result: dict) -> str:
-    result = {k: v for k, v in result.items() if k not in ("ms", "classifier", "appointment_id", "task_id", "start", "old_start")}
+    result = {k: v for k, v in result.items()
+              if k not in ("ms", "classifier", "appointment_id", "task_id", "start", "old_start", "other_starts")}
     return json.dumps(result)
 
 
@@ -233,7 +234,7 @@ class Receptionist(Agent):
         """
         return await self._run(context, "find_slots", {"from_date": from_date, "to_date": to_date,
                                                        "part_of_day": part_of_day, "doctor": doctor, "same_as": same_as,
-                                                       "visit_type": visit_type})
+                                                       "visit_type": visit_type}, self._caller_said())
 
     @function_tool()
     async def book(self, context: RunContext, slot: str) -> str:

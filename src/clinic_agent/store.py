@@ -115,6 +115,10 @@ class Store:
         d["data"] = json.loads(d["data"])
         return d
 
+    def labels(self, call_id: str, kind: str) -> list[dict]:
+        rows = self._x("SELECT * FROM labels WHERE call_id=? AND kind=?", (call_id, kind)).fetchall()
+        return [{**dict(r), "data": json.loads(r["data"])} for r in rows]
+
     def yes_used(self, call_id: str, turn: str) -> bool:
         return self._x("SELECT 1 FROM labels WHERE call_id=? AND kind='yes' AND ref=?", (call_id, turn)).fetchone() is not None
 

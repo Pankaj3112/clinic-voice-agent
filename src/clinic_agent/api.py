@@ -37,7 +37,7 @@ TOOLS = {"find_patient", "new_patient", "get_appointments", "find_slots", "check
          "reschedule", "request_refill", "search_knowledge_base", "handoff",
          "red_flag"}  # red_flag is called by the worker's code, never offered to the model
 WRITES = {"book", "cancel", "reschedule", "request_refill"}  # need a read-back and a yes
-TAKES_CTX = WRITES | {"find_patient", "new_patient", "handoff"}
+TAKES_CTX = WRITES | {"find_patient", "new_patient", "find_slots", "handoff"}
 
 
 class ToolCall(BaseModel):

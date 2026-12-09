@@ -1,6 +1,8 @@
 """Argument grounding: values the agent passes to a tool must appear in what the caller actually said. v3: the date
 of birth and phone for find_patient (stops the model filling in a birthday the caller never gave, finding 4). v5: the
 medicine and pharmacy for a refill, and every phone or fax number the caller gave must reach the front-desk ticket.
+v6 (review, Wed 9 Dec): phone numbers are cut at spoken-group boundaries (no more "617 555 0199. One more thing" ->
+1755501991), a corrected number replaces the wrong one, spelled-out medicine names count, generic pharmacy words don't.
 
 Lenient on purpose: it only asks "were these numbers said somewhere?", in digits ("3/14/1990", "March 14th 1990")
 or words ("march fourteenth nineteen ninety", "nineteen eighty five", "eight five seven, five five five...")."""
@@ -91,7 +93,7 @@ def said_date(text: str, d: date) -> bool:
     return d.year in nums and d.day in nums and month_said
 
 
-def _digit_stream(text: str) -> str:
+def spoken_digits(text: str) -> str:
     """The text's spoken or written digits, in order ("eight fifty seven" -> "857")."""
     out, toks = [], _tokens(text)
     i = 0
@@ -117,23 +119,79 @@ def _digit_stream(text: str) -> str:
 
 def said_phone(turns: list[str], phone: str) -> bool:
     want = re.sub(r"\D", "", phone)[-7:]
-    return len(want) == 7 and any(want in _digit_stream(t) for t in turns)
+    return len(want) == 7 and any(want in spoken_digits(t) for t in turns)
 
 
-def phone_numbers(text: str) -> list[str]:
-    """Phone or fax numbers said in one turn: runs of 10+ spoken or written digits ("six one seven, 555 0199")."""
-    out, run = [], []
-    toks = _tokens(text)
-    for i, t in enumerate(toks):
+_HARD_STOP = re.compile(r"[;?!/:]|\.(?!\d)")  # sentence ends, dates (12/10/2026) and times (9:30) aren't phone numbers
+_OPENS_WITH_CORRECTION = re.compile(r"\W*(no|sorry|actually|wait|oops|i mean|correction)\b", re.I)
+_CORRECTION = re.compile(r"\b(sorry|no wait|wait|i mean|actually|correction|not that|scratch that)\b|^\s*no\b", re.I)
+
+
+def _digit_groups(segment: str) -> list[list[str]]:
+    """Runs of consecutive number tokens in a segment, each token turned into its digits."""
+    runs, run = [], []
+    for t in _tokens(segment):
         if t.isdigit() or t in UNITS or t in TENS or t == "double":
             run.append(t)
             continue
         if run:
-            out.append(_digit_stream(" ".join(run)))
+            runs.append(run)
             run = []
     if run:
-        out.append(_digit_stream(" ".join(run)))
-    return [d[-10:] for d in out if len(d) >= 10]
+        runs.append(run)
+    out = []
+    for run in runs:
+        groups, i = [], 0
+        while i < len(run):  # keep "fifty seven" / "double five" as one group, like spoken_digits does
+            if run[i] in TENS and i + 1 < len(run) and 0 < UNITS.get(run[i + 1], 0) < 10 or run[i] == "double":
+                groups.append(spoken_digits(" ".join(run[i:i + 2])))
+                i += 2
+            else:
+                groups.append(spoken_digits(run[i]))
+                i += 1
+        out.append([g for g in groups if g])
+    return out
+
+
+def phone_numbers(text: str) -> list[str]:
+    """Phone or fax numbers said in one turn, in order: 10 digits made of whole spoken groups ("six one seven, 555 0199",
+    "1 800 555 0199" -> 8005550199). A run of digits that can't be cut into exactly 10 at group boundaries (a date of
+    birth, "12 10 2026") isn't a phone number. If the caller corrects themselves ("0198, sorry, 0199"), only the
+    corrected number is kept."""
+    found: list[str] = []
+    for segment in _HARD_STOP.split(text or ""):
+        corrected = bool(_CORRECTION.search(segment))
+        for groups in _digit_groups(segment):
+            i = 0
+            while i < len(groups):
+                total, j = 0, i
+                while j < len(groups) and total < 10:
+                    total += len(groups[j])
+                    j += 1
+                if total == 10:
+                    found.append("".join(groups[i:j]))
+                    i = j
+                else:
+                    i += 1
+        if corrected and len(found) >= 2 and found[-1][:3] == found[-2][:3]:
+            found.pop(-2)  # "617 555 0198, sorry, 617 555 0199"
+    return found
+
+
+def numbers_given(turns: list[str]) -> list[str]:
+    """Every phone or fax number the caller gave over the call, minus ones they corrected: a later turn that opens with
+    a correction ("no, it's ...", "sorry, 617 555 0199") replaces the number from the turn before."""
+    out: list[str] = []
+    for t in turns:
+        nums = phone_numbers(t)
+        if nums and out and _OPENS_WITH_CORRECTION.match(t):
+            out.pop()
+        out.extend(n for n in nums if n not in out)
+    return out
+
+
+_GENERIC = {"the", "and", "one", "pharmacy", "drugstore", "store", "street", "road", "avenue", "ave", "drive", "lane",
+            "boulevard", "plaza", "center", "centre", "near", "next", "with", "its", "that"}
 
 
 def similar(a: str, b: str) -> bool:
@@ -141,9 +199,22 @@ def similar(a: str, b: str) -> bool:
     return a == b or (len(a) >= 4 and len(b) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8)
 
 
+def same_drug(a: str, b: str) -> bool:
+    """Stricter than similar(): a refusal must not fire on a different medicine (hydrocortisone vs hydrocodone, 0.8)."""
+    return a == b or (len(a) >= 5 and a[:3] == b[:3] and abs(len(a) - len(b)) <= 2
+                      and difflib.SequenceMatcher(None, a, b).ratio() >= 0.85)
+
+
+def _words(text: str) -> list[str]:
+    """Words, with spelled-out letters joined back up ("t-i-z-a-n-i-d-i-n-e", "T I Z A N I D I N E")."""
+    text = re.sub(r"\b([a-z])(?:[\s.-]+)(?=[a-z]\b)", r"\1", text.lower())
+    return re.findall(r"[a-z0-9]+", text)
+
+
 def said_words(turns: list[str], phrase: str) -> bool:
     """Were the words of `phrase` (a medicine, a pharmacy) said by the caller? Loose, for speech-to-text spellings:
-    every word of 3+ letters must be close to a word the caller said ("lisinopril" vs "lisinoprill")."""
-    said = {w for t in turns for w in re.findall(r"[a-z]+", t.lower())}
-    words = [w for w in re.findall(r"[a-z]+", phrase.lower()) if len(w) >= 3 and w not in ("the", "and", "one")]
+    every distinctive word must be close to a word the caller said ("lisinopril" vs "lisinoprill"). Generic words
+    ("pharmacy", "street") don't count either way, so "Walgreens on Beacon Street" matches "the Walgreens on Beacon"."""
+    said = {w for t in turns for w in _words(t)}
+    words = [w for w in _words(phrase) if (len(w) >= 3 or any(c.isdigit() for c in w)) and w not in _GENERIC]
     return bool(words) and all(any(similar(w, s) for s in said) for w in words)

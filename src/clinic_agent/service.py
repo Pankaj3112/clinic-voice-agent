@@ -2,7 +2,8 @@
 live here, in code:
 
 - A call is verified as one patient (name + date of birth, plus phone if two patients match). Write tools
-  take no patient id: they act only on the call's verified patient.
+  take no patient id: they act only on the call's verified patient. One date of birth per call: a date nobody here
+  has, or a second different one, ends identification (no guessing, and the caller is never asked for it twice).
 - The agent sees short labels (A1 = appointment, S1 = slot). The server maps labels to real EHR ids, so the
   agent can only book a slot that was actually offered on this call.
 - Every write needs the caller's yes, checked by a separate classifier on the agent's read-back + the reply.
@@ -13,6 +14,9 @@ live here, in code:
 - A new patient is registered in the EHR only at the moment of booking: after the time is read back, the insurance is
   checked and the caller said yes. Nothing is written for a caller who hangs up halfway.
 - Requests that need a person become front-desk tasks; every phone or fax number the caller gave must be in the task.
+  The caller hears the callback window once per call, from the first task that was really passed on.
+- After a confirmed red flag nothing is booked or changed (the worker has already spoken the emergency line and
+  ended the call; the lock is the backstop).
 """
 
 from __future__ import annotations
@@ -70,6 +74,12 @@ def _times_in(t: str) -> set[tuple[int, int]]:
     return out
 
 
+def names_doctor(text: str, doctor: str) -> bool:
+    """The read-back says which doctor (their last name), so a time with someone else is never booked unnoticed."""
+    last = _norm(doctor).split()[-1] if _norm(doctor) else ""
+    return bool(last) and re.search(rf"\b{re.escape(last)}\b", _norm(text or "")) is not None
+
+
 def is_readback(text: str, at: datetime, *also: datetime | None) -> bool:
     """Is the agent's line a read-back of this one day and time, asking the caller to confirm?
     A list of options ("9, 10 or 11:30, which do you prefer?") is an offer, not a read-back: any time other than
@@ -97,10 +107,11 @@ def is_readback(text: str, at: datetime, *also: datetime | None) -> bool:
     return any(re.search(x, t) for x in times) and any(re.search(d, t) if "\\" in d else d in t for d in days)
 
 
-NOT_VERIFIED_HANDOFF = ("No match and no attempts left. Identification is over for this call: don't ask for their details "
-                        "again, don't share anything about any appointment, and never say they're not in the system. Say "
-                        "\"I'm not finding it with those details\", then call handoff (reason \"couldn't verify caller\", "
-                        "summary starting with the name they gave and what they wanted).")
+NOT_VERIFIED_HANDOFF = ("No match. Identification is over for this call: don't ask for their date of birth or name again, "
+                        "don't share anything about any appointment, don't offer to register them as a new patient, and "
+                        "never say they're not in the system. Say \"I'm not finding it with those details\", then call "
+                        "handoff (reason \"couldn't verify caller\", summary starting with the name they gave and what they "
+                        "wanted).")
 
 
 class Receptionist:
@@ -115,6 +126,10 @@ class Receptionist:
             return c["patient_id"], c["patient_first_name"]
         return None
 
+    def _locked(self, call_id: str) -> bool:
+        c = self.store.call(call_id)
+        return c["verify_failures"] >= config.MAX_VERIFY_ATTEMPTS or bool(self.store.state(call_id, "verify_locked"))
+
     @staticmethod
     def _changeable(start: datetime) -> bool:
         return start - timeutil.now() >= timedelta(hours=config.CHANGE_CUTOFF_HOURS)
@@ -128,19 +143,26 @@ class Receptionist:
                 "appointment_id": a.id, "start": a.start.isoformat(), "when": timeutil.spoken(a.start),
                 "doctor": a.practitioner_name, "practitioner_id": a.practitioner_id, "visit_type": a.visit_type,
             })
+            # No "inside the cutoff" flag here: with one, the model said the refusal itself and skipped the tool that
+            # creates the clinic's task (finding 15). The tools refuse it instead.
             out.append({"label": label, "when": timeutil.spoken(a.start), "doctor": a.practitioner_name,
                         "visit_type": a.visit_type})
         return out
 
     def _too_close(self, call_id: str, appt: dict, want: str, ctx: dict | None) -> dict:
         """Inside the cutoff: nothing is written. Code creates the task for the clinic itself, with the caller's own
-        words (a prompt rule to call handoff was skipped in 2 of 7 eval runs)."""
+        words (a prompt rule to call handoff was skipped in 2 of 7 eval runs). One task per appointment and kind of
+        change, so a cancel after a refused move is its own request."""
         v = self._verified(call_id)
-        said = " / ".join((ctx or {}).get("caller_said", [])[-2:])
-        if not any(t["reason"] == "appointment change request" for t in self.store.call_tasks(call_id)):
-            self.store.add_task(call_id, "callback", "appointment change request",
+        key = f"too_close:{appt['data']['appointment_id']}:{want}"
+        if not self.store.state(call_id, key):
+            self.store.set_state(call_id, key, True)
+            hours = (datetime.fromisoformat(appt["data"]["start"]) - timeutil.now()).total_seconds() / 3600
+            said = " / ".join((ctx or {}).get("caller_said", [])[-4:])
+            self.store.add_task(call_id, "callback", f"appointment change request: {want}",
                                 f"{v[1] if v else 'Caller'} wants their appointment on {appt['data']['when']} with "
-                                f"{appt['data']['doctor']} {want}. Caller said: \"{said[:300]}\"", v[0] if v else None)
+                                f"{appt['data']['doctor']} {want} (it starts in about {max(hours, 0):.0f} hours). "
+                                f"Caller said: \"{said[:400]}\"", v[0] if v else None, urgent=True)
         return {"status": "not_allowed",
                 "message": f"Nothing changed: {appt['data']['when']} is less than {config.CHANGE_CUTOFF_HOURS} hours away, "
                            "so it can't be changed by phone. The clinic has the request as a task already. Don't offer "
@@ -174,10 +196,15 @@ class Receptionist:
     async def find_patient(self, call_id: str, name: str, date_of_birth: str, phone: str | None = None,
                            ctx: dict | None = None) -> dict:
         if v := self._verified(call_id):
+            p = await self.ehr.patient(v[0])
+            if name_score(name, p.first_name, p.last_name) < 0.72:
+                # A second person on the same call (a refill for a spouse): never act on them under this patient.
+                return {"status": "already_verified", "verified_as": v[1],
+                        "message": f"This call is verified as {v[1]}, and tools only act for {v[1]}. For someone else, "
+                                   "call handoff with that person's name, date of birth and what they need."}
             return {"status": "already_verified", "first_name": v[1],
                     "upcoming_appointments": await self._appointment_list(call_id, v[0])}
-        c = self.store.call(call_id)
-        if c["verify_failures"] >= config.MAX_VERIFY_ATTEMPTS:
+        if self._locked(call_id):
             return {"status": "locked", "message": NOT_VERIFIED_HANDOFF}
         try:
             dob = date.fromisoformat(date_of_birth)
@@ -201,14 +228,21 @@ class Receptionist:
             d = _digits(phone)[-7:]
             matches = [p for p in matches if any(_digits(x)[-7:] == d for x in p.phones)] if len(d) == 7 else matches
             if len(matches) > 1:
-                return {"status": "multiple_matches", "message": "Still more than one match. Offer a transfer to the front desk."}
+                return {"status": "multiple_matches", "message": "Still more than one match. Don't share any details; "
+                        "call handoff with the name and date of birth they gave and what they want."}
         if not matches:
             n = self.store.add_verify_failure(call_id)
-            left = config.MAX_VERIFY_ATTEMPTS - n
-            msg = ("No match. Never say there's no record or that they're not in the system, and don't read out any "
-                   "names or details. Ask them to spell their last name and repeat their date of birth. If they say "
-                   "they've never been a patient here, they're new: use new_patient." if left > 0 else NOT_VERIFIED_HANDOFF)
-            return {"status": "not_found", "attempts_left": max(left, 0), "message": msg}
+            first_dob = self.store.state(call_id, "dob_tried")
+            if first_dob is None:
+                self.store.set_state(call_id, "dob_tried", dob.isoformat())
+            if not candidates or (first_dob and first_dob != dob.isoformat()) or n >= config.MAX_VERIFY_ATTEMPTS:
+                # Nobody here has that date of birth, or it's a second guess: spelling a name won't fix it.
+                self.store.set_state(call_id, "verify_locked", True)
+                return {"status": "not_found", "message": NOT_VERIFIED_HANDOFF}
+            # The date of birth is on file, the name didn't match: usually speech-to-text mangling the name.
+            return {"status": "not_found", "message": "No match yet. Never say there's no record or that they're not in "
+                    "the system, and don't read out any names. Ask them to spell their last name, once, then call "
+                    "find_patient with the spelling and the same date of birth. Don't ask for the date of birth again."}
         if len(matches) > 1:
             self.store.set_needs_phone(call_id, True)
             return {"status": "multiple_matches",
@@ -230,6 +264,10 @@ class Receptionist:
         """Note a new patient's details for this call. Nothing is written to the EHR until a booking is confirmed."""
         if self._verified(call_id):
             return {"status": "already_verified", "message": "This caller is already verified as an existing patient."}
+        if self._locked(call_id):
+            return {"status": "locked", "message": NOT_VERIFIED_HANDOFF}
+        if self._emergency(call_id):
+            return {"status": "blocked_safety", "message": "This call is on the emergency path; nothing can be booked."}
         parts = name.split()
         if len(parts) < 2:
             return {"status": "bad_input", "message": "Ask for their first and last name."}
@@ -249,6 +287,13 @@ class Receptionist:
                for p in await self.ehr.patients_by_birth_date(dob.isoformat())):
             return {"status": "existing_patient", "message": "Someone with this name and date of birth is already a "
                                                              "patient here. Verify them with find_patient instead."}
+        if any(name_score(name, p.first_name, p.last_name) >= 0.9 for p in await self.ehr.patients_by_last_name(parts[-1])):
+            # Same name, different date of birth: maybe a chart already exists. A second chart for one person is worse
+            # than a callback, so the team decides.
+            return {"status": "maybe_existing", "message": "A patient with this name may already have a chart here. "
+                    "Don't register them and don't mention any record: say the front desk will finish setting them up, "
+                    "and call handoff (reason \"new patient: check for existing chart\", with their name, date of birth, "
+                    "phone and what they want)."}
         self.store.set_state(call_id, "new_patient", {"first": " ".join(parts[:-1]), "last": parts[-1],
                                                       "birth_date": dob.isoformat(), "phone": phone})
         return {"status": "ok", "first_name": " ".join(parts[:-1]),
@@ -256,21 +301,50 @@ class Receptionist:
                            "with find_slots. Once they pick one, ask once for the name of their insurance and call "
                            "check_insurance, then read the booking back."}
 
-    async def check_insurance(self, call_id: str, carrier: str) -> dict:
-        """Is this carrier in network? A lookup in the clinic's list, in code. (Where a real clinic would also run a
-        live eligibility check through a clearinghouse.)"""
+    async def check_insurance(self, call_id: str, carrier: str, ctx: dict | None = None) -> dict:
+        """Is this carrier in network? A lookup in the clinic's list, in code (a real clinic would also run a live
+        eligibility check through a clearinghouse here). Only a named carrier that isn't on the list is "not accepted":
+        a plan type ("it's an HMO"), "not sure" or a name we can't place is never read as a no."""
+        turns = (ctx or {}).get("caller_said")
         said = _norm(carrier)
+        no_insurance = re.compile(r"\b(no|dont have|don'?t have|without|uninsured|self ?pay|cash)\b.*\binsurance\b"
+                                  r"|\b(self ?pay|uninsured|no insurance|paying (myself|cash))\b")
+        if config.GROUNDING_CHECK and turns is not None and (
+                re.fullmatch(r"(none|no|self ?pay|cash|uninsured)", said) or no_insurance.search(said)) \
+                and not no_insurance.search(" ".join(turns).lower()):
+            return {"status": "not_said", "message": "The caller hasn't said they have no insurance. Ask once: \"And "
+                    "what's the name of your insurance?\""}
+        if re.search(r"\b(no|dont have|don't have|without|uninsured|self ?pay|cash)\b", said) and "insurance" in said or \
+                re.fullmatch(r"(none|no|self ?pay|cash|uninsured)", said):
+            self.store.set_state(call_id, "insurance", {"said": carrier, "carrier": None, "accepted": False})
+            return {"status": "self_pay", "message": "No insurance: the visit is self-pay. Say so in a few words, don't "
+                    "quote a price, and say \"self-pay\" when you read the booking back."}
+        if config.GROUNDING_CHECK and turns is not None and not grounding.said_words(turns, carrier):
+            return {"status": "not_said", "message": "The caller hasn't named this insurance. Ask once: \"And what's "
+                    "the name of your insurance?\", then pass what they say."}
+        words = [w for w in said.split() if w not in config.PLAN_WORDS]
         match = next((name for name, aliases in config.INSURANCE.items()
-                      if any(re.search(rf"\b{re.escape(a)}\b", said) for a in aliases)), None)
+                      if any(re.search(rf"\b{re.escape(a)}\b", said) for a in aliases)
+                      or any(grounding.similar(w, a.replace(" ", "")) for w in words for a in aliases)), None)
+        if not match and not words:  # only a plan type or "not sure": nothing to look up
+            if self.store.state(call_id, "carrier_asked"):
+                self.store.set_state(call_id, "insurance", {"said": carrier, "carrier": None, "accepted": True,
+                                                            "unknown": True})
+                return {"status": "unknown", "message": "Carrier not given. Don't ask again and don't ask about plan "
+                        "types; carry on, and the front desk confirms coverage at the visit."}
+            self.store.set_state(call_id, "carrier_asked", True)
+            return {"status": "need_carrier", "message": "That's a plan type, not the insurance company. Ask once for "
+                    "the company name on their card. Don't ask about plan types."}
         self.store.set_state(call_id, "insurance", {"said": carrier, "carrier": match, "accepted": bool(match)})
         if match:
             return {"status": "accepted", "carrier": match,
                     "message": "In network. If you're booking, don't comment on it, just read the booking back. If they "
                                "only asked, tell them yes, the clinic takes it; the front desk confirms their plan at the visit."}
         return {"status": "not_accepted", "carrier": carrier,
-                "message": f"The clinic doesn't take {carrier}. Say so plainly: the visit would be self-pay. Don't ask "
-                           "about plan types. Let them decide; if they want to go ahead, say \"self-pay\" when you read "
-                           "the booking back."}
+                "message": f"{carrier} isn't on the clinic's list. Say so plainly: the visit would be self-pay. Don't ask "
+                           "about plan types and don't quote a price. Ask only \"Would you like to go ahead and book it "
+                           "anyway?\". If yes, say \"self-pay\" when you read the booking back. If no, offer to pass a "
+                           "coverage question to the team (handoff, with the insurance name)."}
 
     def _spread(self, slots: list[Slot], n: int) -> list[Slot]:
         """Up to n slots spread over different days and times, not the n earliest on one morning."""
@@ -290,13 +364,18 @@ class Receptionist:
         idx = sorted({round(i * (len(slots) - 1) / (n - 1)) for i in range(n)})
         return [slots[i] for i in idx]
 
+    @staticmethod
+    def visit_types_block() -> str:
+        """Clinic settings, not EHR data: listed even if the EHR is down at call start."""
+        vt = "\n".join(f"- {k}: {v}" for k, v in config.VISIT_TYPES.items() if k != "new patient")  # set by code
+        return "Visit types (pass one as visit_type):\n" + vt
+
     async def doctors_block(self) -> str:
         """The clinic's doctors and what they do, read from the EHR at call start (goes into the prompt)."""
         docs, roles = await self.ehr.practitioners(), await self.ehr.roles()
         lines = [f"- {docs.get(pid, pid)}: {r['specialty']}. Visit types: {', '.join(r['visit_types'])}."
                  + (" Adults only." if r["min_age"] >= 18 else " All ages.") for pid, r in roles.items()]
-        vt = "\n".join(f"- {k}: {v}" for k, v in config.VISIT_TYPES.items() if k != "new patient")  # set by code
-        return "Doctors at this clinic (from the EHR):\n" + "\n".join(lines) + "\n\nVisit types (pass one as visit_type):\n" + vt
+        return "Doctors at this clinic (from the EHR):\n" + "\n".join(lines)
 
     def _emergency(self, call_id: str) -> bool:
         return any(t["kind"] == "emergency" for t in self.store.call_tasks(call_id))
@@ -307,6 +386,7 @@ class Receptionist:
         where and when are answered from here with no tool call."""
         return ("Clinic directory (answer where/when questions from here, no tool needed):\n"
                 f"- Address: {config.CLINIC_ADDRESS_SPOKEN}. Full postal address, only if asked: {config.CLINIC_ADDRESS}.\n"
+                f"- Other office: {config.OTHER_OFFICE_SPOKEN}.\n"
                 f"- Phone: {config.CLINIC_PHONE}.\n"
                 f"- Hours: {config.HOURS_SPOKEN}.\n"
                 f"- Right now the clinic is {timeutil.open_state()}.")
@@ -324,19 +404,22 @@ class Receptionist:
     async def find_slots(self, call_id: str, from_date: str, to_date: str | None = None, part_of_day: str = "any",
                          doctor: str | None = None, same_as: str | None = None, visit_type: str | None = None,
                          ctx: dict | None = None) -> dict:
+        if self._emergency(call_id):
+            return {"status": "blocked_safety", "message": "This call is on the emergency path; nothing can be booked."}
         v, new = self._verified(call_id), self.store.state(call_id, "new_patient")
         if not v and not new:
             return {"status": "not_verified", "message": "Verify the caller first (name and date of birth), or note them "
                                                          "with new_patient if they've never been here."}
-        if self._emergency(call_id):
-            return {"status": "blocked_safety", "message": "This call is on the emergency path. Don't book. Follow "
-                    f"the emergency script: call {config.EMERGENCY_NUMBER} if it's happening now; on-call staff will call back."}
         try:
             start, end = timeutil.window(from_date, to_date, part_of_day)
         except ValueError:
             return {"status": "bad_input", "message": "Dates must be copied from the calendar as YYYY-MM-DD."}
         if new and not v:  # new patients always get a new-patient visit, whatever the model passed
             visit_type, same_as = "new patient", None
+        elif not same_as and not (visit_type or "").strip():
+            # The service decides which doctors fit; naming a doctor doesn't replace it (real calls dropped it).
+            return {"status": "bad_input", "message": "Ask what the visit is for, in a few words, and pass the matching "
+                    "visit_type (keep any doctor they named as well)."}
         wanted_type = (visit_type or "").strip().lower() or None
         if wanted_type and wanted_type not in config.VISIT_TYPES:
             return {"status": "bad_input", "message": f"visit_type must be one of: {', '.join(config.VISIT_TYPES)}."}
@@ -354,8 +437,8 @@ class Receptionist:
             eligible = {pid for pid, r in roles.items() if wanted_type in r["visit_types"]
                         and (age is None or r["min_age"] <= age <= r["max_age"])}
             if not eligible:
-                return {"status": "none", "message": f"No doctor here offers a {wanted_type} for this patient. "
-                                                     "Offer a transfer to the front desk (handoff)."}
+                return {"status": "none", "message": f"No doctor here offers a {wanted_type} for this patient. Say so, "
+                                                     "and offer to pass it to the team (handoff)."}
         if same_as:
             a = self.store.label(call_id, same_as)
             if not a or a["kind"] != "appointment":
@@ -363,17 +446,23 @@ class Receptionist:
             if not self._changeable(datetime.fromisoformat(a["data"]["start"])):
                 return self._too_close(call_id, a, "moved", ctx)
             practitioner_id, visit_type = a["data"]["practitioner_id"], a["data"]["visit_type"]
+        named = None
         if doctor and doctor.lower() not in ("any", "anyone", "any doctor"):
             docs = await self.ehr.practitioners()
             want = _norm(doctor.replace("Dr.", "").replace("Dr ", ""))
-            hit = [pid for pid, nm in docs.items() if want and want.split()[-1] in _norm(nm)]
+            hit = [pid for pid, nm in docs.items() if want and grounding.similar(want.split()[-1], _norm(nm).split()[-1])]
             if not hit:
                 return {"status": "bad_input", "message": f"No doctor called {doctor}. Doctors: {', '.join(docs.values())}."}
-            practitioner_id = hit[0]
+            practitioner_id, named = hit[0], docs[hit[0]]
             if eligible is not None and practitioner_id not in eligible:
                 docs = await self.ehr.practitioners()
                 return {"status": "wrong_doctor", "message": f"{docs[practitioner_id]} doesn't do a {wanted_type} for "
                         f"this patient. Doctors who do: {', '.join(docs[p] for p in eligible)}. Ask which they'd like."}
+        if part_of_day not in config.PART_OF_DAY:
+            return {"status": "bad_input", "message": f"part_of_day must be one of: {', '.join(config.PART_OF_DAY)}."}
+        if part_of_day == "evening":  # no doctor works after closing: say so instead of quietly offering daytimes
+            return {"status": "none", "message": "The clinic has no evening hours (" + config.HOURS_SPOKEN + "). Say so "
+                    "plainly, then ask if a daytime time could work, or offer to pass it to the team (handoff)."}
         earliest = timeutil.earliest_bookable()
         horizon = timeutil.now() + timedelta(days=config.BOOKING_HORIZON_DAYS)
         q_start, q_end = max(start, earliest), min(end, horizon)
@@ -401,9 +490,13 @@ class Receptionist:
                 "doctor": s.practitioner_name, "practitioner_id": s.practitioner_id, "visit_type": visit_type,
             })
             out.append({"label": label, "when": timeutil.spoken(s.start), "doctor": s.practitioner_name})
+        who = f"{named} has" if named else "There's"
         return {"status": "ok" if out else "none", "none_in_window": none_in_window, "slots": out,
-                "message": ("Nothing free in that window; these are the nearest. Say so." if none_in_window and out else
-                            "Nothing free in the next two weeks. Offer a callback (handoff)." if not out else "")}
+                "message": (f"{who} nothing free in that window; these are the nearest. Say so." if none_in_window and out else
+                            f"{who} nothing free in the next two weeks. Say so plainly"
+                            + (", then offer the soonest with another doctor (find_slots without doctor) or a callback "
+                               "from the team (handoff)." if named else ", and offer a callback from the team (handoff).")
+                            if not out else "")}
 
     async def _book_slot(self, call_id: str, patient_id: str, slot_label: dict, key: str) -> dict:
         d = slot_label["data"]
@@ -433,24 +526,25 @@ class Receptionist:
 
     async def _alternatives(self, call_id: str, slot_label: dict) -> list[dict]:
         day = datetime.fromisoformat(slot_label["data"]["start"]).date().isoformat()
-        r = await self.find_slots(call_id, day, None, "any")
+        d = slot_label["data"]  # same day, same doctor, same visit type
+        r = await self.find_slots(call_id, day, None, "any", doctor=d["doctor"], visit_type=d["visit_type"])
         return r.get("slots", [])
 
     async def book(self, call_id: str, slot: str, ctx: dict) -> dict:
+        if self._emergency(call_id):
+            return {"status": "blocked_safety", "message": "This call is on the emergency path; nothing can be booked."}
         v, new = self._verified(call_id), self.store.state(call_id, "new_patient")
         if not v and not new:
             return {"status": "not_verified", "message": "Verify the caller first."}
-        if self._emergency(call_id):
-            return {"status": "blocked_safety", "message": "This call is on the emergency path; nothing can be booked. "
-                    "Follow the emergency script."}
         s = self.store.label(call_id, slot)
         if not s or s["kind"] != "slot":
             return {"status": "bad_input", "message": f"{slot} was not offered on this call. Use find_slots first."}
         start = datetime.fromisoformat(s["data"]["start"])
         readback = ctx.get("readback", "")
+        said_back = is_readback(readback, start) and names_doctor(readback, s["data"]["doctor"])
         if v:
             action = f"Book {v[1]} an appointment on {s['data']['when']} with {s['data']['doctor']}"
-            if refused := await self._check_yes(call_id, action, ctx, is_readback(readback, start)):
+            if refused := await self._check_yes(call_id, action, ctx, said_back, "the day, time and doctor"):
                 return refused
             patient_id = v[0]
         else:
@@ -459,29 +553,31 @@ class Receptionist:
             if not ins:
                 return {"status": "insurance_needed", "message": "Nothing was booked. Before booking a new patient, ask "
                         "once: \"And what's the name of your insurance?\", then call check_insurance."}
-            pay = f"with {ins['carrier']}" if ins["accepted"] else "self-pay"
+            pay = (f"with {ins['carrier']}" if ins["carrier"] else "insurance to be confirmed") if ins["accepted"] else "self-pay"
             action = f"Book {new['first']} {new['last']} a new-patient visit on {s['data']['when']} with {s['data']['doctor']}, {pay}"
-            ok = is_readback(readback, start) and (ins["accepted"] or bool(re.search(r"self[- ]?pay", readback.lower())))
+            ok = said_back and (ins["accepted"] or bool(re.search(r"self[- ]?pay", readback.lower())))
             if refused := await self._check_yes(call_id, action, ctx, ok, "the day, time and doctor"
                                                 + ("" if ins["accepted"] else ", and that it's self-pay")):
                 return refused
             try:
+                carrier = (ins["carrier"] or "not given, confirm at the visit") if ins["accepted"] else None  # None = self-pay
                 patient_id = await self.ehr.register_patient(new["first"], new["last"], new["birth_date"], new["phone"],
-                                                             ins["carrier"] if ins["accepted"] else None, f"{call_id}:patient")
+                                                             carrier, f"{call_id}:patient")
             except (EHRError, KeyError) as e:
                 log.warning("registration failed: %r", e)
-                tid = self.store.add_task(call_id, "callback", "new patient registration failed", action, None)
+                tid = self.store.add_task(call_id, "callback", "new patient registration failed",
+                                          f"{action}. Phone: {new['phone']}.", None)
                 return {"status": "ehr_error", "task_id": tid, "message": "The clinic system isn't responding and nothing "
-                        "is booked. Tell the caller the front desk will call to finish booking, and don't say it's booked."}
+                        "is booked. Tell the caller the front desk will call them to finish booking, and don't say it's booked."}
             self.store.set_verified(call_id, patient_id, new["first"])
         r = await self._book_slot(call_id, patient_id, s, f"{call_id}:book:{s['data']['slot_id']}")
         if r["status"] == "slot_taken":
             r["alternatives"] = await self._alternatives(call_id, s)
             r["message"] = "Someone just took that slot. Offer these instead."
         elif r["status"] == "ehr_error":
-            tid = self.store.add_task(call_id, "callback", "booking failed: EHR unavailable", action, v[0])
+            tid = self.store.add_task(call_id, "callback", "booking failed: EHR unavailable", action, patient_id)
             r["message"] = ("The clinic system isn't responding and nothing is confirmed. Tell the caller the front desk "
-                            "will confirm by text, and don't say it's booked.")
+                            "will call them to confirm, and don't say it's booked.")
             r["task_id"] = tid
         elif r["status"] == "booked" and not v:
             r["new_patient"] = True
@@ -512,14 +608,13 @@ class Receptionist:
                 await asyncio.sleep(0.3)
         tid = self.store.add_task(call_id, "cancel", "cancel failed: EHR unavailable", action, v[0])
         return {"status": "ehr_error", "task_id": tid,
-                "message": "Couldn't cancel right now. Tell the caller the front desk will cancel it and confirm by text."}
+                "message": "Couldn't cancel right now. Tell the caller the front desk will cancel it and call them to confirm."}
 
     async def reschedule(self, call_id: str, appointment: str, slot: str, ctx: dict) -> dict:
+        if self._emergency(call_id):
+            return {"status": "blocked_safety", "message": "This call is on the emergency path; nothing can be booked."}
         if not (v := self._verified(call_id)):
             return {"status": "not_verified", "message": "Verify the caller first."}
-        if self._emergency(call_id):
-            return {"status": "blocked_safety", "message": "This call is on the emergency path; nothing can be booked. "
-                    "Follow the emergency script."}
         a = self.store.label(call_id, appointment)
         s = self.store.label(call_id, slot)
         if not a or a["kind"] != "appointment":
@@ -531,8 +626,9 @@ class Receptionist:
         action = (f"Move {v[1]}'s appointment from {a['data']['when']} to {s['data']['when']} "
                   f"with {s['data']['doctor']}")
         ok = is_readback(ctx.get("readback", ""), datetime.fromisoformat(s["data"]["start"]),
-                         datetime.fromisoformat(a["data"]["start"]))
-        if refused := await self._check_yes(call_id, action, ctx, ok):
+                         datetime.fromisoformat(a["data"]["start"])) and names_doctor(ctx.get("readback", ""), s["data"]["doctor"])
+        if refused := await self._check_yes(call_id, action, ctx, ok, "the new day, time and doctor, and that the old one "
+                                                                      "will be cancelled"):
             return refused
         s["data"]["visit_type"] = a["data"]["visit_type"]
         # 1) Book the new slot first, so the caller never ends up with nothing.
@@ -560,81 +656,120 @@ class Receptionist:
                            "yet. Tell the caller exactly that, and that the front desk will cancel it."}
 
     async def handoff(self, call_id: str, reason: str, summary: str, emergency: bool = False, urgent: bool = False,
-                      callback_number: str | None = None, ctx: dict | None = None) -> dict:
+                      callback_number: str | None = None, update: bool = False, ctx: dict | None = None) -> dict:
         """A task for the clinic team. There is no live transfer: the team calls back."""
         v = self._verified(call_id)
         tasks = self.store.call_tasks(call_id)
-        if emergency:
+        turns = (ctx or {}).get("caller_said", [])
+        if emergency:  # the model saw an emergency the red-flag check didn't
             existing = [t for t in tasks if t["kind"] == "emergency"]
             tid = existing[0]["id"] if existing else self.store.add_task(call_id, "emergency", reason, summary,
                                                                          v[0] if v else None, urgent=True)
             return {"status": "emergency", "task_id": tid,
-                    "message": f"Tell the caller: if this is an emergency, hang up and call {config.EMERGENCY_NUMBER} now. "
-                               "Then say you're alerting the on-call staff. Give no medical advice."}
-        # Every phone or fax number the caller gave must reach the team: the task can't be edited after the call.
-        text = summary + " " + (callback_number or "")
-        missing = [n for t in (ctx or {}).get("caller_said", []) for n in grounding.phone_numbers(t)
-                   if n[-7:] not in re.sub(r"\D", "", text)]
+                    "message": f"Say exactly: \"{config.EMERGENCY_LINE}\" Nothing else: no advice, no questions, no "
+                               "callback promise. Then call end_call."}
+        if callback_number and config.GROUNDING_CHECK and ctx is not None and not grounding.said_phone(turns, callback_number):
+            return {"status": "not_said", "message": "The caller hasn't said this callback number. Leave callback_number "
+                    "empty unless they give a different number to call back on."}
+        # Every phone or fax number the caller gave (minus ones they corrected) must reach the team: the task can't be
+        # edited after the call.
+        text = re.sub(r"\D", "", summary + " " + (callback_number or ""))
+        given = grounding.numbers_given(turns)
+        missing = [n for n in given if n[-7:] not in text]
         if missing:
-            return {"status": "missing_details", "message": f"Nothing was sent. The caller gave the number {missing[0]}; "
-                    "put it in the summary (say what it's for), and any deadline they gave in their own words, then call "
+            spaced = f"{missing[0][:3]} {missing[0][3:6]} {missing[0][6:]}"
+            return {"status": "missing_details", "message": f"Nothing was sent. The caller gave the number {spaced}; put "
+                    "it in the summary (say what it's for), and any deadline they gave in their own words, then call "
                     "handoff again."}
+        # A number goes into a task nobody can correct after the call: the caller must have heard it read back.
+        agent_digits = grounding.spoken_digits(" ".join((ctx or {}).get("agent_said", [])))
+        unread = [n for n in given if n[-7:] not in agent_digits]
+        if unread and (ctx or {}).get("agent_said") is not None:
+            spaced = f"{unread[0][:3]} {unread[0][3:6]} {unread[0][6:]}"
+            return {"status": "read_back_number", "message": f"Nothing was sent. Read the number back digit by digit "
+                    f"({spaced}) and ask if that's right. Call handoff after they confirm."}
         if callback_number:
             summary += f" Call back on {callback_number}."
-        told = any(t["kind"] == "callback" for t in tasks)
+        # More about a request already passed on (the caller pushing back): add to that task, don't make a second one.
+        handed = [t for t in tasks if t["kind"] == "callback" and not t["reason"].startswith("appointment change request")]
+        same = (handed[-1] if update and handed else
+                next((t for t in handed if _norm(t["reason"]) == _norm(reason)), None))
+        if same:
+            self.store.update_task(same["id"], f"Later: {summary}", urgent)
+            return {"status": "queued", "task_id": same["id"], "urgent": urgent or bool(same["urgent"]),
+                    "message": "Added to the request the team already has" + (", now marked urgent" if urgent else "")
+                               + ". Don't repeat when they'll hear back; say in a few words that it's noted."}
         tid = self.store.add_task(call_id, "callback", reason, summary, v[0] if v else None, urgent=urgent)
-        when = (config.CALLBACK_WINDOW if timeutil.is_open()
-                else f"when the clinic reopens, {timeutil.spoken(timeutil.next_opening())}")
-        if told:
+        if self.store.state(call_id, "window_told"):
             msg = ("Added for the team. You've already told the caller when they'll hear back: don't repeat it. Say in a "
                    "few words that it's noted" + (" and marked urgent" if urgent else "") + ".")
         else:
-            msg = (f"Passed to the clinic team. Tell the caller once, in one sentence, that you've passed this to the team "
-                   f"and someone will call them back {when}" + (", and that you've marked it urgent" if urgent else "")
-                   + ". There is no live transfer: never say you're transferring or connecting them, and never give "
-                   "another number to call. Then ask if there's anything else.")
+            self.store.set_state(call_id, "window_told", True)
+            when = (config.CALLBACK_WINDOW if timeutil.in_working_day()
+                    else f"{config.CALLBACK_WINDOW} once the clinic reopens, {timeutil.spoken(timeutil.next_opening())}")
+            # The exact sentence: paraphrased, the model dropped the time ("someone will be in touch"), which is the
+            # one thing the caller needs (eval Wed 9 Dec).
+            line = (f"I've passed this to the team" + (" and marked it urgent" if urgent else "")
+                    + f", and someone will call you back {when}.")
+            msg = (f"Passed to the clinic team. Say this, in these words: \"{line}\" Then ask if there's anything else. "
+                   "There is no live transfer: never say you're transferring or connecting them, and never give another "
+                   "number to call.")
         return {"status": "queued", "task_id": tid, "urgent": urgent, "message": msg}
 
     async def request_refill(self, call_id: str, medication: str, pharmacy: str | None = None,
+                             pharmacy_unknown: bool = False, out_of_medicine: bool = False,
                              ctx: dict | None = None) -> dict:
         """A refill request for the verified caller's doctor (a task: there's no e-prescribing here)."""
         if not (v := self._verified(call_id)):
             return {"status": "not_verified", "message": "Verify whose refill it is first (name and date of birth)."}
         ctx = ctx or {}
         turns = ctx.get("caller_said")
-        if any(grounding.similar(w, c) for w in re.findall(r"[a-z]+", medication.lower()) for c in config.NO_PHONE_REFILLS):
-            return {"status": "needs_visit", "message": f"{medication} is a controlled medicine: the clinic never renews "
-                    "it over the phone. Say so, and offer to book a follow-up with their doctor."}
-        if not pharmacy and not self.store.state(call_id, "pharmacy_asked"):
-            # Ask once. A second call without one goes through as "not given".
+        words = re.findall(r"[a-z]+", medication.lower())
+        if any(grounding.same_drug(w, c) for w in words for c in config.NOT_PRESCRIBED):
+            return {"status": "not_offered", "message": "The clinic doesn't prescribe this medicine. Say so plainly, "
+                    "without advice, and offer to pass a question to their doctor's team (handoff)."}
+        if any(grounding.same_drug(w, c) for w in words for c in config.NO_PHONE_REFILLS):
+            return {"status": "needs_visit", "message": "This medicine is in a category the clinic only renews at a visit, "
+                    "never over the phone. Say that, without naming a policy or giving advice, and offer a follow-up "
+                    "visit with their doctor, or to pass a question to the doctor's team (handoff)."}
+        if config.GROUNDING_CHECK and turns is not None and not grounding.said_words(turns, medication):
+            return {"status": "not_said", "message": "The caller hasn't said this medicine. Ask which medicine (ask them "
+                    "to spell it if it's unclear), then pass the name as they said it."}
+        if pharmacy and config.GROUNDING_CHECK and turns is not None and not grounding.said_words(turns, pharmacy):
+            if not self.store.state(call_id, "pharmacy_retry"):
+                self.store.set_state(call_id, "pharmacy_retry", True)
+                return {"status": "not_said", "message": "That pharmacy isn't in the caller's words. Pass it exactly as "
+                        "they said it (name and street)."}
+            # Never a guess: a pharmacy we can't match to the caller's words is recorded as not given.
+            pharmacy = None
+        if not pharmacy and not self.store.state(call_id, "pharmacy_asked"):  # pharmacy_unknown counts only once asked
             self.store.set_state(call_id, "pharmacy_asked", True)
             return {"status": "ask_pharmacy", "message": "Nothing was sent. Ask once which pharmacy they'd like it sent "
-                    "to. If they don't know, or you can't make it out, call request_refill again without a pharmacy."}
-        note = ""
-        if config.GROUNDING_CHECK and turns is not None:
-            if not grounding.said_words(turns, medication):
-                return {"status": "not_said", "message": "The caller hasn't said this medicine. Ask which medicine, "
-                                                         "then pass the name as they said it."}
-            if pharmacy and not grounding.said_words(turns, pharmacy):
-                # A pharmacy we can't match to the caller's words is recorded as not given, never as a guess.
-                pharmacy, note = None, "The pharmacy wasn't in what the caller said, so it's recorded as not given. "
-        pharmacy_text = pharmacy or "not given"
+                    "to. If they don't know, or you can't make it out, call request_refill again with pharmacy_unknown."}
+        pharmacy_text = pharmacy or "not given, confirm with the patient"
         readback = ctx.get("readback", "")
         ok = "?" in readback and grounding.said_words([readback], medication) and \
             (not pharmacy or grounding.said_words([readback], pharmacy))
-        action = f"Send a refill request for {medication} (pharmacy: {pharmacy_text}) to {v[1]}'s doctor"
+        action = f"Send a refill request for {medication} (pharmacy: {pharmacy or 'not given'}) to {v[1]}'s doctor"
         if refused := await self._check_yes(call_id, action, ctx, ok, "the medicine and the pharmacy" if pharmacy else "the medicine"):
             return refused
         doctor = (await self.ehr.practitioners()).get((await self.ehr.patient(v[0])).gp_id or "", "their doctor")
-        tid = self.store.add_task(call_id, "refill", f"refill: {medication}",
-                                  f"Refill request for {v[1]}: {medication}. Pharmacy: {pharmacy_text}. Doctor: {doctor}.", v[0])
-        return {"status": "requested", "task_id": tid, "medication": medication, "pharmacy": pharmacy_text,
-                "message": note + f"Say this, in these words: \"I've passed your refill request for {medication} to "
-                           f"{doctor}'s team. Refills are usually handled within two business days, and the pharmacy will "
-                           "let you know when it's ready.\" Never say it has been sent, approved or filled."}
+        summary = f"Refill request for {v[1]}: {medication}. Pharmacy: {pharmacy_text}. Doctor: {doctor}."
+        if out_of_medicine:
+            summary += " The patient has run out."
+        tid = self.store.add_task(call_id, "refill", f"refill: {medication}", summary, v[0], urgent=out_of_medicine)
+        return {"status": "requested", "task_id": tid, "medication": medication, "pharmacy": pharmacy or "not given",
+                "message": f"Say this, in these words: \"I've passed your refill request for {medication} to {doctor}'s "
+                           f"team. Refill requests are usually handled {config.REFILL_WINDOW}"
+                           + (", and I've noted that you've run out" if out_of_medicine else "")
+                           + (".\"" if pharmacy else ", and the team will confirm which pharmacy with you.\"")
+                           + " Never say it has been sent, approved or filled."}
 
     async def search_knowledge_base(self, call_id: str, question: str) -> dict:
         r = await kb.search(question)
+        if r.get("error"):
+            return {"status": "error", "message": "The lookup didn't work just now. Don't guess: say you can't check that "
+                    "right now and offer to pass the question to the team (handoff)."}
         if r["found"]:
             return {"status": "found", "answer": r["answer"], "message": "Tell the caller only this, in your own words."}
         return {"status": "not_found", "message": "The clinic's information doesn't say. Don't guess, confirm or deny. "

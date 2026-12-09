@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -42,17 +43,19 @@ SCHEMA = {
 
 
 def document() -> str:
-    directory = (f"Clinic: {config.CLINIC_NAME}\nAddress: {config.CLINIC_ADDRESS}\nPhone: {config.CLINIC_PHONE}\n"
-                 f"Opening hours: {config.HOURS_SPOKEN}\nNew patients: {config.NEW_PATIENT_PREP}\n\n")
-    return directory + DOC.read_text()
+    settings = (f"Clinic: {config.CLINIC_NAME}\nAddress: {config.CLINIC_ADDRESS_SPOKEN}\nOther office: "
+                f"{config.OTHER_OFFICE_SPOKEN}\nPhone: {config.CLINIC_PHONE}\nOpening hours: {config.HOURS_SPOKEN}\n"
+                f"New patients: {config.NEW_PATIENT_PREP}\nRefill requests are usually handled {config.REFILL_WINDOW}.\n\n")
+    return settings + re.sub(r"<!--.*?-->\s*", "", DOC.read_text(), flags=re.S)
 
 
 async def search(question: str) -> dict:
-    """{"found": bool, "answer": str, "ms": int}. On any failure: found = false (the agent then hands off)."""
+    """{"found": bool, "answer": str, "ms": int}, plus "error" if the lookup failed: a failure is not "the document
+    doesn't say" (the agent says it can't check right now instead)."""
     t = time.perf_counter()
     try:
         out = await fastllm.json_call(PROMPT.format(doc=document(), question=json.dumps(question)), SCHEMA, "kb",
-                                      budget_s=4.0)
+                                      budget_s=3.0)
         out = {"found": bool(out.get("found")) and bool(out.get("answer", "").strip()), "answer": out.get("answer", "")}
     except Exception as e:
         log.warning("kb search failed: %r", e)

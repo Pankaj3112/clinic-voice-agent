@@ -5,6 +5,8 @@
 set -u
 cd "$(dirname "$0")/.."
 export LLM_BACKEND=vertex GCP_PROJECT=your-gcp-project GCP_LOCATION=global
+# The prompt as deployed (compose.vm.yaml sets VOICE_FILLERS=1): "don't announce lookups"
+export VOICE_FILLERS=1
 export CLINIC_NOW=${CLINIC_NOW:-$(date -d "next monday" +%Y-%m-%dT09:00)}
 for p in $(pgrep -f "uvicorn clinic_agent.api:app"); do [ "$(cat /proc/$p/comm)" != bash ] && kill "$p"; done
 sleep 2

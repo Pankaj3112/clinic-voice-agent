@@ -150,6 +150,11 @@ class Store:
                       (time.time(), call_id, kind, reason, summary, patient_id, int(urgent)))
         return cur.lastrowid
 
+    def update_task(self, task_id: int, more: str, urgent: bool) -> None:
+        """Same request again on the same call: add the new detail to the task instead of a duplicate."""
+        self._x("UPDATE tasks SET summary = summary || ' ' || ?, urgent = MAX(urgent, ?) WHERE id=?",
+                (more, int(urgent), task_id))
+
     def call_tasks(self, call_id: str) -> list[dict]:
         return [dict(r) for r in self._x("SELECT * FROM tasks WHERE call_id=? ORDER BY id", (call_id,)).fetchall()]
 

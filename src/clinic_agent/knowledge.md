@@ -1,8 +1,10 @@
 # Lakeside Family Clinic: knowledge base
 
-Facts the receptionist may need on a call that aren't in the prompt. The address, phone number, opening hours and what
-new patients bring come from the clinic settings (config.py) and are added above this file when it is searched. Insurance is not
-here: accepted carriers are checked in code (check_insurance). All of this is made up for the demo.
+<!-- Not sent to the lookup model (kb.py strips comments). Facts the receptionist may need on a call that aren't in
+the prompt. The address, phone, hours, the other office, what new patients bring and the refill window come from the
+clinic settings (config.py) and are added above this file when it is searched, so they live in one place. Insurance
+isn't here: accepted carriers are checked in code (check_insurance), and so are the medicines the clinic won't renew
+by phone. Prices are deliberately absent: the billing team quotes them. All of this is made up for the demo. -->
 
 ## Location and building
 - The clinic is on the second floor (suite 200) of the Lakeside Medical Building, a three-storey red-brick building.
@@ -39,10 +41,9 @@ here: accepted carriers are checked in code (check_insurance). All of this is ma
 - Records from a previous doctor can be sent by fax to the clinic.
 
 ## Prescriptions
-- Refill requests go to the patient's doctor and are usually handled within 2 business days. The pharmacy tells the
-  patient when it is ready.
-- Controlled medicines (for example opioid pain medicines, benzodiazepines, ADHD stimulants, sleep medicines like
-  zolpidem) are never renewed over the phone: they need a visit.
+- Refill requests go to the patient's doctor (timing: see the clinic settings above).
+- Some medicines (controlled medicines such as strong pain medicines, anxiety and sleep medicines, ADHD medicines) are
+  only renewed at a visit, never over the phone.
 - The clinic does not prescribe weight-loss injections or medical cannabis.
 
 ## Records, forms and letters
@@ -52,8 +53,8 @@ here: accepted carriers are checked in code (check_insurance). All of this is ma
 - Forms (work, school, sports physical) can be dropped off at the front desk; they take up to 5 business days.
 
 ## Billing
-- Billing questions go to the billing team (the front desk passes them on). The clinic accepts cards, cash and HSA
-  cards. Self-pay visits are 150 dollars for a regular visit and 220 dollars for a new-patient visit, paid at the visit.
+- Billing questions, including what a self-pay visit costs, go to the billing team (the front desk passes them on).
+  The clinic accepts cards, cash and HSA cards, paid at the visit.
 
 ## Services the clinic does not offer
 - No X-ray or imaging on site, no urgent care or walk-in visits for doctors, no dental, no physiotherapy, no

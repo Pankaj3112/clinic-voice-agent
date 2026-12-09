@@ -44,3 +44,101 @@ def test_insurance_is_a_lookup_in_code():
     assert check("United Healthcare")["status"] == "accepted"
     assert check("Medicare and TriCare")["status"] == "accepted"
     assert check("Christus Health")["status"] == "not_accepted"
+
+
+# ---- review fixes (Wed 9 Dec) ---------------------------------------------------------------------------------
+def test_phone_numbers_cut_at_spoken_groups():
+    assert grounding.phone_numbers("It's 617 555 0199. One more thing") == ["6175550199"]
+    assert grounding.phone_numbers("617 555 0199, 08/08/1988") == ["6175550199"]
+    assert grounding.phone_numbers("617 555 0142, 19 October 1989") == ["6175550142"]
+    assert grounding.phone_numbers("1 800 555 0199") == ["8005550199"]
+    assert grounding.phone_numbers("12/10/2026 9:30") == []
+
+
+def test_corrected_number_replaces_the_wrong_one():
+    assert grounding.phone_numbers("617 555 0198, sorry, 617 555 0199") == ["6175550199"]
+    assert grounding.numbers_given(["fax is 617 555 0198", "no, it's 617 555 0199"]) == ["6175550199"]
+    assert grounding.numbers_given(["617 555 0199", "and my cell is 857 555 0193"]) == ["6175550199", "8575550193"]
+
+
+def test_pharmacy_and_spelled_medicine():
+    assert grounding.said_words(["the Walgreens on Beacon"], "Walgreens on Beacon Street")
+    assert grounding.said_words(["it's t-i-z-a-n-i-d-i-n-e"], "tizanidine")
+    assert grounding.said_words(["vitamin B12 please"], "B12")
+
+
+def test_controlled_check_doesnt_fire_on_lookalikes():
+    assert not grounding.same_drug("hydrocortisone", "hydrocodone")
+    assert not grounding.same_drug("toradol", "tramadol")
+    assert grounding.same_drug("zolpidam", "zolpidem")
+
+
+def test_insurance_never_reads_a_plan_type_as_a_no():
+    class MemStore:
+        def __init__(self):
+            self.d = {}
+
+        def set_state(self, c, k, v):
+            self.d[k] = v
+
+        def state(self, c, k, default=None):
+            return self.d.get(k, default)
+
+    def check(carrier):
+        return asyncio.run(Receptionist(ehr=None, store=MemStore()).check_insurance("c", carrier))["status"]
+
+    assert check("Etna") == "accepted"  # misheard carrier
+    assert check("HMO") == "need_carrier"
+    assert check("it's a PPO I think") == "need_carrier"
+    assert check("I don't have insurance") == "self_pay"
+    assert check("Blue Cross PPO") == "accepted"
+
+
+def test_doctor_must_be_in_the_read_back():
+    from clinic_agent.service import names_doctor
+    assert names_doctor("Monday at 9 with Dr. Carter, shall I go ahead?", "Dr. James Carter")
+    assert not names_doctor("Monday at 9, shall I go ahead?", "Dr. James Carter")
+
+
+def _desk(tmp_path):
+    from clinic_agent.store import Store
+    store = Store(tmp_path / "t.db")
+    store.start_call("c")
+    return Receptionist(ehr=None, store=store), store
+
+
+def test_callback_window_said_once_and_not_skipped(tmp_path, monkeypatch):
+    desk, store = _desk(tmp_path)
+    monkeypatch.setattr(timeutil, "now", lambda: datetime(2026, 12, 14, 12, 30, tzinfo=TZ))  # lunch: staff are in
+    # a code-made task (e.g. the cutoff) didn't tell the caller any window
+    store.add_task("c", "callback", "appointment change request: moved", "x", None)
+    first = asyncio.run(desk.handoff("c", "billing question", "Liam: bill looks wrong", ctx={"caller_said": []}))
+    assert "within 24 to 48 hours" in first["message"] and "reopens" not in first["message"]
+    second = asyncio.run(desk.handoff("c", "records request", "Liam: records", ctx={"caller_said": []}))
+    assert "don't repeat" in second["message"]
+
+
+def test_same_request_again_updates_the_task(tmp_path):
+    desk, store = _desk(tmp_path)
+    asyncio.run(desk.handoff("c", "billing question", "Liam: bill looks wrong", ctx={"caller_said": []}))
+    r = asyncio.run(desk.handoff("c", "billing question", "Needs it today.", urgent=True, ctx={"caller_said": []}))
+    tasks = store.call_tasks("c")
+    assert len(tasks) == 1 and tasks[0]["urgent"] == 1 and "today" in tasks[0]["summary"] and r["urgent"]
+
+
+def test_handoff_needs_the_corrected_fax_number(tmp_path):
+    desk, _ = _desk(tmp_path)
+    said = ["the fax is 617 555 0198", "sorry, no, 617 555 0199"]
+    r = asyncio.run(desk.handoff("c", "records", "Fax results to 617 555 0198", ctx={"caller_said": said}))
+    assert r["status"] == "missing_details" and "0199" in r["message"]
+    r = asyncio.run(desk.handoff("c", "records", "Fax results to 617 555 0199 today", ctx={"caller_said": said}))
+    assert r["status"] == "queued"
+
+
+def test_number_must_be_read_back_before_the_task(tmp_path):
+    desk, _ = _desk(tmp_path)
+    ctx = {"caller_said": ["their fax is 617 555 0199"], "agent_said": ["What's the fax number?"]}
+    r = asyncio.run(desk.handoff("c", "records", "Fax to 617 555 0199 today", ctx=ctx))
+    assert r["status"] == "read_back_number"
+    ctx["agent_said"].append("That's six one seven, five five five, zero one nine nine, is that right?")
+    assert asyncio.run(desk.handoff("c", "records", "Fax to 617 555 0199 today", ctx=ctx))["status"] == "queued"

@@ -25,7 +25,7 @@ Dashboard (/): live call, the doctors' calendars from FHIR, the tool log, handof
 
 | Rule | Where |
 |---|---|
-| Caller verified by name + date of birth (+ phone if two patients match); 3 tries, then a person | `service.find_patient` |
+| Caller verified by name + date of birth (+ phone if two patients match); one date of birth per call, one spelling retry, then a person | `service.find_patient` |
 | Write tools take no patient id: they act only on the call's verified patient | `service.book/cancel/reschedule` |
 | The LLM sees labels (A1, S2); the server maps them to EHR ids, so it can only book a slot it was offered | `store.labels` |
 | Every write needs a yes: a separate classifier reads the agent's last line + the caller's reply → yes/no/unclear | `confirm.py` |
@@ -40,11 +40,12 @@ Dashboard (/): live call, the doctors' calendars from FHIR, the tool log, handof
 | A new patient is written to the EHR (Patient + Coverage, one transaction) only at booking: time picked, insurance checked, read back, yes | `service.book`, `ehr.register_patient` |
 | Accepted insurance is a lookup in code, not the model's opinion | `service.check_insurance`, `config.INSURANCE` |
 | An appointment less than 24 hours away can't be moved or cancelled by phone: it becomes a task | `service._changeable` |
-| Controlled medicines are never renewed by phone | `service.request_refill`, `config.NO_PHONE_REFILLS` |
+| Controlled medicines are never renewed by phone (exact list, no fuzzy look-alikes) | `service.request_refill`, `config.NO_PHONE_REFILLS` |
 | Every phone or fax number the caller gave must be in the task for the team | `service.handoff` |
-| The callback window is said once per call; there is no live transfer | `service.handoff` |
-| A red-flag symptom on any caller turn creates an urgent task and locks booking | `agent.check_turn`, `safety.py` |
+| The callback window is said once per call; the same request again updates the task; there is no live transfer | `service.handoff` |
+| A red flag on any caller turn (patterns, then a classifier that clears denials and history): urgent task, code speaks the emergency line, the call ends | `agent.check_turn`, `safety.py` |
 | A caller turn speech-to-text wasn't sure about can't be recorded as a name, medicine, pharmacy or number | `agent.stt_node`, `agent.check_turn` |
+| Silence: one "are you still there?", then the call ends | `agent.entrypoint` |
 
 ## Run it
 
@@ -53,7 +54,7 @@ docker compose up -d                                   # HAPI FHIR on :8080
 uv run python scripts/seed.py --reset                  # fake clinic: 3 doctors, 14 days of slots, 18 patients
 uv run uvicorn clinic_agent.api:app --port 8791        # Clinic API + dashboard on http://127.0.0.1:8791
 uv run python -m clinic_agent.agent dev                # voice worker (needs LiveKit + Deepgram keys)
-LABEL=v5 scripts/eval_vertex.sh                        # simulated callers, 27 scenarios x 3 runs, clinic clock pinned
+LABEL=v6 scripts/eval_vertex.sh                        # simulated callers, 36 scenarios x 3 runs, clinic clock pinned
 ```
 
 Secrets are read from `~/.config/clinic-voice-agent/.env` (LiveKit, Deepgram, OpenRouter). Never commit them.
@@ -63,7 +64,8 @@ Secrets are read from `~/.config/clinic-voice-agent/.env` (LiveKit, Deepgram, Op
 - Real phone line (LiveKit SIP + Twilio), real warm transfer, a real EHR (athena, eCW, Epic sandbox) adapter.
 - A live insurance eligibility check (X12 270/271 through a clearinghouse): `check_insurance` only checks the carrier
   against the clinic's list. No e-prescribing: a refill is a task for the doctor's team. No holiday calendar.
-- The speech-to-text confidence threshold for "unclear audio" (0.6) is untuned; evals simulate low confidence.
+- The speech-to-text confidence floors for "unclear audio" (0.6 mean, 0.35 per word) are untuned; evals simulate low
+  confidence. Each caller turn's confidence is logged with the transcript so they can be tuned on real calls.
 - Strong verification for sensitive requests (a link texted to the number on file, or a callback).
 - HIPAA for real patients: BAAs with every vendor (cloud, telephony, STT, TTS, LLM), encryption at rest,
   access control on the dashboard, retention rules for transcripts. This demo uses fake data only.

@@ -49,6 +49,13 @@ def is_open(at: datetime | None = None) -> bool:
     return any(h1 <= at.hour < h2 for h1, h2 in config.HOURS.get(at.weekday(), []))
 
 
+def in_working_day(at: datetime | None = None) -> bool:
+    """Between today's first opening and last closing, lunch included (staff are in: the callback window applies)."""
+    at = (at or now()).astimezone(config.CLINIC_TZ)
+    hours = config.HOURS.get(at.weekday(), [])
+    return bool(hours) and hours[0][0] <= at.hour < hours[-1][1]
+
+
 def next_opening(at: datetime | None = None) -> datetime:
     """The next time the clinic opens (after `at`)."""
     at = (at or now()).astimezone(config.CLINIC_TZ)

@@ -7,6 +7,7 @@ Run: uv run uvicorn clinic_agent.api:app --port 8791
 
 from __future__ import annotations
 
+import inspect
 import os
 import secrets
 import time
@@ -37,7 +38,7 @@ TOOLS = {"find_patient", "new_patient", "get_appointments", "find_slots", "check
          "reschedule", "request_refill", "search_knowledge_base", "handoff",
          "red_flag"}  # red_flag is called by the worker's code, never offered to the model
 WRITES = {"book", "cancel", "reschedule", "request_refill"}  # need a read-back and a yes
-TAKES_CTX = WRITES | {"find_patient", "new_patient", "find_slots", "handoff"}
+TAKES_CTX = WRITES | {"find_patient", "new_patient", "find_slots", "check_insurance", "handoff"}
 
 
 class ToolCall(BaseModel):
@@ -55,11 +56,14 @@ async def start_call(body: CallStart) -> dict:
     store.start_call(call_id)
     try:
         doctors = await desk.doctors_block()
+        names = [n.split()[-1] for n in (await ehr.practitioners()).values()]
     except EHRError:
-        doctors = ""
+        doctors, names = "", []
     # The per-call facts that go into the prompt (dynamic variables): date calendar, clinic directory, doctors.
-    context = "\n\n".join(x for x in (timeutil.calendar_block(), desk.directory_block(), doctors) if x)
-    return {"call_id": call_id, "context": context, "clinic": config.CLINIC_NAME, "clinic_open": timeutil.is_open()}
+    context = "\n\n".join(x for x in (timeutil.calendar_block(), desk.directory_block(), doctors,
+                                       desk.visit_types_block()) if x)
+    # Words speech-to-text should expect on this clinic's calls (the doctors' names).
+    return {"call_id": call_id, "context": context, "clinic": config.CLINIC_NAME, "keyterms": names}
 
 
 @app.post("/api/calls/{call_id}/end")
@@ -76,16 +80,18 @@ async def call_tool(call_id: str, name: str, body: ToolCall) -> dict:
         raise HTTPException(404, "unknown call")
     t = time.perf_counter()
     args = dict(body.args)
+    fn = getattr(desk, name)
+    kwargs = {**args, **({"ctx": body.ctx} if name in TAKES_CTX else {})}
     try:
-        if name in TAKES_CTX:
-            result = await getattr(desk, name)(call_id, **args, ctx=body.ctx)
-        else:
-            result = await getattr(desk, name)(call_id, **args)
-    except TypeError as e:
+        inspect.signature(fn).bind(call_id, **kwargs)  # only the arguments are checked here: a TypeError raised
+    except TypeError as e:                             # inside a tool is a bug and must not look like bad input
         result = {"status": "bad_input", "message": f"Wrong arguments: {e}"}
-    except EHRError as e:
-        result = {"status": "ehr_error", "message": "The clinic system isn't responding. Don't claim anything changed; "
-                                                    "offer a callback from the front desk (handoff).", "detail": str(e)}
+    else:
+        try:
+            result = await fn(call_id, **kwargs)
+        except EHRError as e:
+            result = {"status": "ehr_error", "message": "The clinic system isn't responding. Don't claim anything "
+                      "changed; offer a callback from the front desk (handoff).", "detail": str(e)}
     ms = round((time.perf_counter() - t) * 1000)
     # Audit: who (call), what (tool + args), result, how long. The classifier verdict is kept for writes.
     logged_args = {**args, **({"confirmation": {k: body.ctx.get(k) for k in ("readback", "reply")},
@@ -155,6 +161,7 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
         "log": log,
         "transcript": store.transcript(call_id) if call_id else [],
         "tasks": store.tasks(10),
+        "call_tasks": store.call_tasks(call_id) if call_id else [],
     }
 
 

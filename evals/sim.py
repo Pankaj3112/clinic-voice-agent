@@ -432,8 +432,8 @@ async def run_one(sc: Scenario, caller: AsyncOpenAI) -> dict:
             line = line.replace("[HANGUP]", "").strip()
             # "[garbled]" stands for a turn speech-to-text wasn't sure about: the agent gets the words plus the
             # confidence the live pipeline would have measured.
-            garbled = line.startswith("[garbled]")
-            line = line.removeprefix("[garbled]").strip()
+            garbled = "[garbled]" in line
+            line = line.replace("[garbled]", "").strip()
             if line:
                 transcript.append(("caller", line))
             if hang or not line:

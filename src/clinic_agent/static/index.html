@@ -269,6 +269,7 @@ function describe(a) {
     case 'handoff:queued': return ['info', `Passed to the team${r.urgent ? ' <span class="t2">· urgent</span>' : ''}`, 'task', '', esc(g.summary)];
     case 'handoff:missing_details': return ['guard', 'Held the handoff <span class="t2">· a number the caller gave was missing</span>', 'code check', 'guard', `Summary was: “${esc(g.summary)}”. Every phone or fax number the caller gave must reach the team.`];
     case 'request_refill:requested': return ['ok', `Refill request <b>${esc(r.medication)}</b> <span class="t2">· ${esc(r.pharmacy)}</span>`, 'task', 'ok', `Sent to the doctor's team as a task. Never told the caller it was sent or approved.${quote}`];
+    case 'request_refill:ask_pharmacy': return ['guard', 'Held the refill <span class="t2">· pharmacy not asked yet</span>', 'code check', 'guard', esc(r.message)];
     case 'request_refill:needs_visit': return ['guard', `Controlled medicine <span class="t2">· ${esc(g.medication)} needs a visit</span>`, 'code check', 'guard', esc(r.message)];
     case 'request_refill:not_said': return ['guard', 'Stopped a guessed medicine', 'code check', 'guard', esc(r.message)];
     case 'search_knowledge_base:found': return ['info', `Looked up <span class="t2">· “${esc(g.question)}”</span>`, 'knowledge base', '', esc(r.answer)];

@@ -270,8 +270,8 @@ class Receptionist(Agent):
     @function_tool()
     async def request_refill(self, context: RunContext, medication: str, pharmacy: str | None = None) -> str:
         """Send a refill request to the verified caller's doctor. Steps, in order: the medicine (if they named it, don't
-        ask again), read it back as a question; the pharmacy (ask once; "don't know" is fine, then leave it empty);
-        then call this. Only after a clear yes to the read-back.
+        ask again); the pharmacy (ask once; "don't know" is fine, then leave it empty); then read both back in one
+        question ("That's lisinopril, to the Walgreens on Beacon Street, is that right?") and call this after a clear yes.
 
         Args:
             medication: The medicine as the caller said it, e.g. "lisinopril".

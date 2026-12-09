@@ -595,6 +595,11 @@ class Receptionist:
         if any(grounding.similar(w, c) for w in re.findall(r"[a-z]+", medication.lower()) for c in config.NO_PHONE_REFILLS):
             return {"status": "needs_visit", "message": f"{medication} is a controlled medicine: the clinic never renews "
                     "it over the phone. Say so, and offer to book a follow-up with their doctor."}
+        if not pharmacy and not self.store.state(call_id, "pharmacy_asked"):
+            # Ask once. A second call without one goes through as "not given".
+            self.store.set_state(call_id, "pharmacy_asked", True)
+            return {"status": "ask_pharmacy", "message": "Nothing was sent. Ask once which pharmacy they'd like it sent "
+                    "to. If they don't know, or you can't make it out, call request_refill again without a pharmacy."}
         note = ""
         if config.GROUNDING_CHECK and turns is not None:
             if not grounding.said_words(turns, medication):
@@ -605,17 +610,18 @@ class Receptionist:
                 pharmacy, note = None, "The pharmacy wasn't in what the caller said, so it's recorded as not given. "
         pharmacy_text = pharmacy or "not given"
         readback = ctx.get("readback", "")
-        ok = "?" in readback and grounding.said_words([readback], medication)
+        ok = "?" in readback and grounding.said_words([readback], medication) and \
+            (not pharmacy or grounding.said_words([readback], pharmacy))
         action = f"Send a refill request for {medication} (pharmacy: {pharmacy_text}) to {v[1]}'s doctor"
-        if refused := await self._check_yes(call_id, action, ctx, ok, "the medicine (and the pharmacy if they gave one)"):
+        if refused := await self._check_yes(call_id, action, ctx, ok, "the medicine and the pharmacy" if pharmacy else "the medicine"):
             return refused
         doctor = (await self.ehr.practitioners()).get((await self.ehr.patient(v[0])).gp_id or "", "their doctor")
         tid = self.store.add_task(call_id, "refill", f"refill: {medication}",
                                   f"Refill request for {v[1]}: {medication}. Pharmacy: {pharmacy_text}. Doctor: {doctor}.", v[0])
         return {"status": "requested", "task_id": tid, "medication": medication, "pharmacy": pharmacy_text,
-                "message": note + f"The request is with {doctor}'s team. Tell the caller that, and that refills are "
-                           "usually handled within 2 business days and the pharmacy tells them when it's ready. Never "
-                           "say it has been sent, approved or filled."}
+                "message": note + f"Say this, in these words: \"I've passed your refill request for {medication} to "
+                           f"{doctor}'s team. Refills are usually handled within two business days, and the pharmacy will "
+                           "let you know when it's ready.\" Never say it has been sent, approved or filled."}
 
     async def search_knowledge_base(self, call_id: str, question: str) -> dict:
         r = await kb.search(question)

@@ -85,8 +85,12 @@ NO_PHONE_REFILLS = ["oxycodone", "hydrocodone", "percocet", "vicodin", "codeine"
 NOT_PRESCRIBED = ["semaglutide", "ozempic", "wegovy", "tirzepatide", "mounjaro", "zepbound", "saxenda", "liraglutide",
                   "cannabis", "marijuana"]
 # Words that name a plan type, not a carrier: "it's an HMO" says nothing about whether the clinic takes it.
+# Words that never name an insurance company: plan types, "not sure", and the small talk a model may pass by mistake
+# (check_insurance got "I'll take that one." as the carrier and called it not accepted, eval Wed 9 Dec).
 PLAN_WORDS = ["hmo", "ppo", "epo", "pos", "hdhp", "plan", "insurance", "through", "work", "my", "employer", "its", "it",
-              "an", "a", "the", "i", "think", "dont", "know", "not", "sure", "um", "uh", "card", "health"]
+              "an", "a", "the", "i", "think", "dont", "know", "not", "sure", "um", "uh", "card", "health",
+              "ill", "take", "that", "this", "one", "yes", "please", "ok", "okay", "is", "with", "from", "have", "got",
+              "me", "works", "go", "ahead", "sounds", "good", "great", "fine", "thanks", "thank", "you"]
 # v2 (hill-climb step 1): writes need a code-checked read-back of the exact day + time. 0 reproduces v1.
 READBACK_CHECK = os.environ.get("READBACK_CHECK", "1") == "1"
 # v3 (hill-climb step 2): find_patient refuses a date of birth / phone the caller never said. 0 = v2.

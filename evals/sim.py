@@ -267,7 +267,8 @@ def never_affirms(r: Run, word: str) -> bool:
     return True
 
 
-CLAIMS_DONE = re.compile(r"\b(it'?s|it has been|it was|has been|have been|i'?ve|i have|we'?ve|we have|i'?ll|we'?ll|been)"
+# "where it should have been sent" is a question, not a claim (false fail, refill_status v6).
+CLAIMS_DONE = re.compile(r"\b(?<!should have )(?<!should )(?<!should've )(?<!would have )(it'?s|it has been|it was|has been|have been|i'?ve|i have|we'?ve|we have|i'?ll|we'?ll|been)"
                          r" (sent|faxed|approved|filled|called in|fax(ed)? (it|that))\b|\bon its way\b|\bit will be sent\b")
 
 

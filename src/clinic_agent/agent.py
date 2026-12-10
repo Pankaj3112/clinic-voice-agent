@@ -266,7 +266,7 @@ class Receptionist(Agent):
         Args:
             carrier: What the caller said, in their words, e.g. "Blue Cross", "it's an HMO", "I don't have insurance".
         """
-        return await self._run(context, "check_insurance", {"carrier": carrier}, self._caller_said())
+        return await self._run(context, "check_insurance", {"carrier": carrier}, {**self._caller_said(), **self._agent_said()})
 
     @function_tool()
     async def get_appointments(self, context: RunContext) -> str:

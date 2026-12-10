@@ -142,3 +142,44 @@ def test_number_must_be_read_back_before_the_task(tmp_path):
     assert r["status"] == "read_back_number"
     ctx["agent_said"].append("That's six one seven, five five five, zero one nine nine, is that right?")
     assert asyncio.run(desk.handoff("c", "records", "Fax to 617 555 0199 today", ctx=ctx))["status"] == "queued"
+
+
+# ---- v6 eval fixes (Thu 10 Dec) ------------------------------------------------------------------------------
+def test_unverified_caller_gets_a_task_from_code(tmp_path, monkeypatch):
+    desk, store = _desk(tmp_path)
+    monkeypatch.setattr(timeutil, "now", lambda: datetime(2026, 12, 14, 10, 0, tzinfo=TZ))
+    ctx = {"caller_said": ["I'm Priya Shah, what time is my appointment?", "13 April 1985"]}
+    r = desk._not_verified("c", "Priya Shah", ctx)
+    tasks = store.call_tasks("c")
+    assert r["status"] == "not_found" and "within 24 to 48 hours" in r["message"]
+    assert len(tasks) == 1 and tasks[0]["summary"].startswith("Priya Shah")
+    assert desk._not_verified("c", "Priya Shah", ctx)["status"] == "locked" and len(store.call_tasks("c")) == 1
+    # the callback number goes into that task, whatever reason the model gives
+    ctx = {"caller_said": ctx["caller_said"] + ["call me on 617 555 0142"],
+           "agent_said": ["That's 617 555 0142, is that right?"]}
+    r = asyncio.run(desk.handoff("c", "callback", "Priya Shah wants her appointment time", callback_number="617 555 0142",
+                                 ctx=ctx))
+    tasks = store.call_tasks("c")
+    assert len(tasks) == 1 and "0142" in tasks[0]["summary"] and "don't repeat" in r["message"].lower()
+
+
+def test_insurance_needs_an_answer_not_small_talk():
+    class MemStore:
+        def __init__(self):
+            self.d = {}
+
+        def set_state(self, c, k, v):
+            self.d[k] = v
+
+        def state(self, c, k, default=None):
+            return self.d.get(k, default)
+
+    def check(carrier, caller, agent):
+        ctx = {"caller_said": caller, "agent_said": agent}
+        return asyncio.run(Receptionist(ehr=None, store=MemStore()).check_insurance("c", carrier, ctx))["status"]
+
+    picked = ["I'd like a new patient visit", "I'll take that one."]
+    assert check("I'll take that one.", picked, ["Monday at 1 or Wednesday at 1:30?"]) == "need_carrier"
+    assert check("Christus", picked + ["Christus"], ["Which?"]) == "not_said"  # insurance never came up
+    assert check("Christus", picked + ["Christus"], ["What's the name of your insurance?"]) == "not_accepted"
+    assert check("Aetna", ["do you take Aetna?"], ["Hi"]) == "accepted"

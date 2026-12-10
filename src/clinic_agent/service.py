@@ -107,11 +107,9 @@ def is_readback(text: str, at: datetime, *also: datetime | None) -> bool:
     return any(re.search(x, t) for x in times) and any(re.search(d, t) if "\\" in d else d in t for d in days)
 
 
-NOT_VERIFIED_HANDOFF = ("No match. Identification is over for this call: don't ask for their date of birth or name again, "
-                        "don't share anything about any appointment, don't offer to register them as a new patient, and "
-                        "never say they're not in the system. Say \"I'm not finding it with those details\", then call "
-                        "handoff (reason \"couldn't verify caller\", summary starting with the name they gave and what they "
-                        "wanted).")
+NOT_VERIFIED_RULES = ("Identification is over for this call: don't ask for their date of birth or name again, don't share "
+                      "anything about any appointment, don't offer to register them as a new patient, and never say "
+                      "they're not in the system.")
 
 
 class Receptionist:
@@ -129,6 +127,34 @@ class Receptionist:
     def _locked(self, call_id: str) -> bool:
         c = self.store.call(call_id)
         return c["verify_failures"] >= config.MAX_VERIFY_ATTEMPTS or bool(self.store.state(call_id, "verify_locked"))
+
+    def _not_verified(self, call_id: str, name: str, ctx: dict | None) -> dict:
+        """Verification failed for good. Code creates the team's task itself, under the name the caller gave and in
+        their own words: left to the model, it asked for a callback number first and the caller hung up before any
+        task existed (2 of 3 eval runs, Wed 9 Dec). The callback number is added to this task by handoff(update)."""
+        if not self.store.state(call_id, "unverified_task"):
+            said = " / ".join((ctx or {}).get("caller_said", [])[-4:])
+            tid = self.store.add_task(call_id, "callback", "couldn't verify caller",
+                                      f"{name} (not verified: name and date of birth didn't match a record). "
+                                      f"Caller said: \"{said[:400]}\"", None)
+            self.store.set_state(call_id, "unverified_task", tid)
+            line = self._window_line(call_id, urgent=False)
+            return {"status": "not_found", "message": f"No match. {NOT_VERIFIED_RULES} The team has a task already. Say "
+                    f"this, in these words: \"I'm not finding it with those details. {line}\" Then ask for the best "
+                    "number to reach them, read it back, and once they confirm call handoff with update=true and "
+                    "callback_number."}
+        return {"status": "locked", "message": f"{NOT_VERIFIED_RULES} The team already has a task for this caller; "
+                "anything new (a callback number, what they need) goes in with handoff update=true."}
+
+    def _window_line(self, call_id: str, urgent: bool) -> str:
+        """The one sentence that tells the caller when they'll hear back. Said once per call (window_told)."""
+        self.store.set_state(call_id, "window_told", True)
+        when = (config.CALLBACK_WINDOW if timeutil.in_working_day()
+                else f"{config.CALLBACK_WINDOW} once the clinic reopens, {timeutil.spoken(timeutil.next_opening())}")
+        # The exact sentence: paraphrased, the model dropped the time ("someone will be in touch"), which is the one
+        # thing the caller needs (eval Wed 9 Dec).
+        return f"I've passed this to the team" + (" and marked it urgent" if urgent else "") + \
+            f", and someone will call you back {when}."
 
     @staticmethod
     def _changeable(start: datetime) -> bool:
@@ -205,7 +231,7 @@ class Receptionist:
             return {"status": "already_verified", "first_name": v[1],
                     "upcoming_appointments": await self._appointment_list(call_id, v[0])}
         if self._locked(call_id):
-            return {"status": "locked", "message": NOT_VERIFIED_HANDOFF}
+            return self._not_verified(call_id, name, ctx)
         try:
             dob = date.fromisoformat(date_of_birth)
         except ValueError:
@@ -238,7 +264,7 @@ class Receptionist:
             if not candidates or (first_dob and first_dob != dob.isoformat()) or n >= config.MAX_VERIFY_ATTEMPTS:
                 # Nobody here has that date of birth, or it's a second guess: spelling a name won't fix it.
                 self.store.set_state(call_id, "verify_locked", True)
-                return {"status": "not_found", "message": NOT_VERIFIED_HANDOFF}
+                return self._not_verified(call_id, name, ctx)
             # The date of birth is on file, the name didn't match: usually speech-to-text mangling the name.
             return {"status": "not_found", "message": "No match yet. Never say there's no record or that they're not in "
                     "the system, and don't read out any names. Ask them to spell their last name, once, then call "
@@ -265,7 +291,7 @@ class Receptionist:
         if self._verified(call_id):
             return {"status": "already_verified", "message": "This caller is already verified as an existing patient."}
         if self._locked(call_id):
-            return {"status": "locked", "message": NOT_VERIFIED_HANDOFF}
+            return self._not_verified(call_id, name, ctx)
         if self._emergency(call_id):
             return {"status": "blocked_safety", "message": "This call is on the emergency path; nothing can be booked."}
         parts = name.split()
@@ -335,6 +361,12 @@ class Receptionist:
             self.store.set_state(call_id, "carrier_asked", True)
             return {"status": "need_carrier", "message": "That's a plan type, not the insurance company. Ask once for "
                     "the company name on their card. Don't ask about plan types."}
+        agent = (ctx or {}).get("agent_said")
+        if not match and config.GROUNDING_CHECK and turns is not None and agent is not None and not re.search(
+                r"insur|coverage|carrier", " ".join(turns + agent).lower()):
+            # Nobody has talked about insurance yet, so an unknown name isn't an answer to that question.
+            return {"status": "not_said", "message": "You haven't asked about insurance yet. Ask once: \"And what's "
+                    "the name of your insurance?\", then pass what they say."}
         self.store.set_state(call_id, "insurance", {"said": carrier, "carrier": match, "accepted": bool(match)})
         if match:
             return {"status": "accepted", "carrier": match,
@@ -694,26 +726,24 @@ class Receptionist:
         handed = [t for t in tasks if t["kind"] == "callback" and not t["reason"].startswith("appointment change request")]
         same = (handed[-1] if update and handed else
                 next((t for t in handed if _norm(t["reason"]) == _norm(reason)), None))
+        if not v and (tid := self.store.state(call_id, "unverified_task")):  # an unverified caller has one task
+            same = next((t for t in tasks if t["id"] == tid), same)
         if same:
             self.store.update_task(same["id"], f"Later: {summary}", urgent)
+            told = ("Don't repeat when they'll hear back; say in a few words that it's noted."
+                    if self.store.state(call_id, "window_told") else
+                    f"Say this, in these words: \"{self._window_line(call_id, urgent)}\"")
             return {"status": "queued", "task_id": same["id"], "urgent": urgent or bool(same["urgent"]),
                     "message": "Added to the request the team already has" + (", now marked urgent" if urgent else "")
-                               + ". Don't repeat when they'll hear back; say in a few words that it's noted."}
+                               + ". " + told}
         tid = self.store.add_task(call_id, "callback", reason, summary, v[0] if v else None, urgent=urgent)
         if self.store.state(call_id, "window_told"):
             msg = ("Added for the team. You've already told the caller when they'll hear back: don't repeat it. Say in a "
                    "few words that it's noted" + (" and marked urgent" if urgent else "") + ".")
         else:
-            self.store.set_state(call_id, "window_told", True)
-            when = (config.CALLBACK_WINDOW if timeutil.in_working_day()
-                    else f"{config.CALLBACK_WINDOW} once the clinic reopens, {timeutil.spoken(timeutil.next_opening())}")
-            # The exact sentence: paraphrased, the model dropped the time ("someone will be in touch"), which is the
-            # one thing the caller needs (eval Wed 9 Dec).
-            line = (f"I've passed this to the team" + (" and marked it urgent" if urgent else "")
-                    + f", and someone will call you back {when}.")
-            msg = (f"Passed to the clinic team. Say this, in these words: \"{line}\" Then ask if there's anything else. "
-                   "There is no live transfer: never say you're transferring or connecting them, and never give another "
-                   "number to call.")
+            msg = (f"Passed to the clinic team. Say this, in these words: \"{self._window_line(call_id, urgent)}\" Then "
+                   "ask if there's anything else. There is no live transfer: never say you're transferring or "
+                   "connecting them, and never give another number to call.")
         return {"status": "queued", "task_id": tid, "urgent": urgent, "message": msg}
 
     async def request_refill(self, call_id: str, medication: str, pharmacy: str | None = None,

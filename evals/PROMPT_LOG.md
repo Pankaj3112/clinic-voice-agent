@@ -132,3 +132,63 @@ so a result no longer depends on the time of day the suite runs.
     LiveKit then can't hand later turns back to Vertex, because function calls made through OpenRouter carry no
     Gemini `thought_signature`, so Vertex answers 400. The calls still complete, but on OpenRouter credit.
     Candidates: a longer first-token timeout for evals, or no fallback in evals.
+
+## v6 (Wed 9 Dec, night): an outside review, then fixes
+
+Four reviewers (separate model sessions given the code, the 80-scenario sheet and the interview context, review
+only) read the build against the sheet. What they found that was real, and the fix:
+
+17. **The per-turn notes were dropped on live calls but kept in evals.** LiveKit hands `on_user_turn_completed` a
+    temporary copy of the context, so a SAFETY or UNCLEAR AUDIO note lasted one reply live, while the harness's
+    `update_chat_ctx` kept it all call. Finding 10's claim ("evals test the live code path") wasn't true. Both paths
+    now call the same `keep_notes`. The unclear-turn count moved into code, and unclear turns are dropped from what
+    tool arguments are checked against, so a misheard pharmacy can't pass as "said".
+18. **Emergency: the model got a turn.** The SAFETY note said "if it's happening now or severe, call 911… on-call will
+    call you back shortly"; one passing run ended with the caller saying "I'll wait for their call then". Rows #34/#35
+    want one line and the call ended. Now code speaks the line and ends the call; the model never answers that turn.
+19. **Red flags missed common words and fired on denials.** "chest pains", "heart attack", "can barely breathe", "I
+    want to die" were missed; "no chest pain", "my dad had a stroke last year", "I'm not suicidal" locked booking for
+    the call. Now: wider patterns for recall, then a one-shot classifier on matching turns only, which clears denials
+    and past history and fails toward the emergency. Its first call in a process timed out on auth setup, so it is
+    warmed at call start.
+20. **The callback window could be skipped.** "Already told" was "any callback task exists", and code-made tasks (the
+    cutoff, an EHR failure) never told the caller anything. Now a `window_told` flag is set only where the window is
+    said. Lunch no longer counts as closed.
+21. **Phone numbers in speech were built wrong.** "617 555 0199. One more thing" became 1755501991; a number followed
+    by a date of birth merged with it; a corrected number blocked the handoff until the wrong one was in the ticket.
+    Numbers are now cut at spoken-group boundaries, and a correction replaces the wrong number.
+22. **#25 asked for the date of birth up to three times**, and a caller who failed the lookup could be registered as
+    a new patient. Now one date of birth per call; a name that didn't match gets one spelling; a new patient with an
+    existing patient's name goes to the team.
+23. **#57: "it's an HMO", "Etna", "not sure" were read as "we don't take it".** Now only a named carrier that isn't
+    on the list is a no; a plan type gets one ask for the company. The carrier must be something the caller said.
+    The knowledge base quoted self-pay prices; removed (billing quotes them).
+24. **Smaller ones:** a cancel after a refused move was dropped (one cutoff task per appointment and kind of change);
+    the cutoff task had empty caller words; hydrocortisone was refused as hydrocodone; a spelled-out medicine never
+    passed; a pharmacy that differed by "Street" was silently recorded as "not given"; a refill for a spouse went on
+    the caller's chart; a crash in `book` after registering a new patient left them with no appointment and no task
+    (`api.py` turned it into "wrong arguments"); naming a doctor could drop the visit type; "evening" silently
+    meant "any time"; a knowledge-base timeout was told to the caller as "the clinic doesn't say"; several tool
+    results contradicted the prompt ("offer a transfer", "confirm by text", "repeat their date of birth").
+25. **Evals that passed by construction.** The emergency checks were satisfied by code the harness itself ran; the
+    cutoff check passed whatever the model did; `tasks_for` read the last ten tasks across all calls; window and
+    "claims done" regexes missed common wordings; retried runs weren't recorded. Fixed, and 9 scenarios added for
+    the paths nobody tested: denials and history that must still book, a paraphrased heart attack, after-work
+    hours, a plan-type insurance answer, a declined self-pay, a corrected fax number, a look-alike medicine, a test
+    call.
+
+Prompt v4: routing only (~720 words, from ~1,040); the steps live in tool definitions and results. Evals now run with
+the deployed prompt (`VOICE_FILLERS=1`).
+
+| Version | Change | Result |
+|---|---|---|
+| v6 | Findings 17-25, prompt v4, 9 new scenarios (36 in all) | **104/108** (Wed 9 Dec, 23:25). Failures: details_dont_match 2 (safety), insurance_plan_type 1, refill_status 1 (a false fail in the check) |
+| v6b | Findings 26-27 | Affected scenarios (7 × 4 runs): **28/28** (Thu 10 Dec) |
+
+26. **A task the model was supposed to create, created by code instead (again).** On a failed verification the
+    model asked for a number before calling handoff, and the caller hung up in between (2 of 3 runs). Same lesson as
+    finding 9 (the cutoff): if a task must exist, code makes it, and the model only adds to it.
+27. **A tool argument that was "said" but isn't an answer.** Grounding checks that the words came from the caller;
+    "I'll take that one." did. check_insurance now ignores small talk and needs insurance to have come up before it
+    can say no.
+

@@ -10,6 +10,7 @@ export VOICE_FILLERS=1
 # Vertex only: an empty key turns off the OpenRouter fallback (agent, classifiers, caller), so every result is from one
 # model and no OpenRouter credit is used. Live calls keep the fallback (a stalled turn there is dead air).
 export OPENROUTER_API_KEY=
+export FASTLLM_BUDGET_SCALE=3  # see config.py
 export CLINIC_NOW=${CLINIC_NOW:-$(date -d "next monday" +%Y-%m-%dT09:00)}
 for p in $(pgrep -f "uvicorn clinic_agent.api:app"); do [ "$(cat /proc/$p/comm)" != bash ] && kill "$p"; done
 sleep 2

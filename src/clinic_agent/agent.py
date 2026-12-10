@@ -67,6 +67,11 @@ class ClinicClient:
             await self.http.aclose()
 
 
+# Writes and the statuses that mean they went through.
+WRITES = {"book": ("booked",), "cancel": ("cancelled",), "reschedule": ("rescheduled",),
+          "request_refill": ("requested", "needs_visit", "not_offered")}
+
+
 def _out(result: dict) -> str:
     result = {k: v for k, v in result.items()
               if k not in ("ms", "classifier", "appointment_id", "task_id", "start", "old_start", "other_starts")}
@@ -170,9 +175,9 @@ class Receptionist(Agent):
         if self._waiting:
             # The model was told "call handoff after they confirm" and, once, said "I've updated your request" without
             # calling it (eval Thu 10 Dec). Code reminds it every turn until the handoff goes through.
-            out.notes.append(f"NOT SENT YET: your handoff ({self._waiting}) is still waiting. As soon as the caller has "
-                             "given or confirmed the detail, call handoff with it. Until it's queued, don't say it's "
-                             "been passed on or updated.")
+            out.notes.append(f"NOT DONE YET: {self._waiting} hasn't gone through. If the caller has just confirmed or "
+                             "given the detail, call it again now. Until it succeeds, never say it's done, sent, booked "
+                             "or passed on.")
         unclear = confidence is not None and (confidence < config.ASR_MIN_CONFIDENCE or bool(unsure_words))
         if not unclear:
             self._unclear_streak = 0
@@ -207,10 +212,13 @@ class Receptionist(Agent):
         """Holding line + tool call in parallel; the result waits for the holding line to finish (bounded)."""
         h = self._filler(context, tool)
         result = await self.clinic.tool(tool, args, ctx)
+        st = result.get("status")
         if tool == "handoff":
-            st = result.get("status")
-            self._waiting = (args.get("reason") or "request") if st in ("missing_details", "read_back_number") else (
-                None if st in ("queued", "emergency") else self._waiting)
+            self._waiting = f"handoff: {args.get('reason') or 'request'}" if st in ("missing_details", "read_back_number") \
+                else (None if st in ("queued", "emergency") else self._waiting)
+        elif tool in WRITES:
+            # A refused write the model then called done ("I've sent your request" after not_confirmed, eval Thu 10 Dec).
+            self._waiting = f"{tool}" if st == "not_confirmed" else (None if st in WRITES[tool] else self._waiting)
         if h is not None and not h.done():
             try:
                 await asyncio.wait_for(h.wait_for_playout(), FILLER_WAIT_S)

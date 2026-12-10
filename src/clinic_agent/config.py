@@ -119,6 +119,10 @@ IDENTIFIER_SYSTEM = "urn:clinic-voice-agent:idempotency"
 # --- models ----------------------------------------------------------------------------------
 # "openrouter": OpenRouter (local dev). "vertex": Vertex AI with ADC (GCP VM). "gemini": Gemini API key.
 LLM_BACKEND = os.environ.get("LLM_BACKEND", "openrouter")
+# Multiplies the classifier / knowledge-base time budgets. 1 live (tight budgets, OpenRouter behind Vertex). Vertex-only
+# evals use 3: shared Vertex capacity sometimes takes 3-8 s, and without the fallback a slow "yes" check would count as
+# "not confirmed", which measures the network, not the agent (27 timeouts in one eval half, Thu 10 Dec).
+FASTLLM_BUDGET_SCALE = float(os.environ.get("FASTLLM_BUDGET_SCALE", "1"))
 OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "google/gemini-3.1-flash-lite")
 OPENROUTER_CONFIRM_MODEL = os.environ.get("OPENROUTER_CONFIRM_MODEL", "google/gemini-3.1-flash-lite")
 LLM_MODEL = os.environ.get("LLM_MODEL", "gemini-3.1-flash-lite")

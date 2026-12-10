@@ -229,3 +229,12 @@ def test_small_talk_doesnt_use_up_the_insurance_ask():
     ctx = {"caller_said": ["I'll take that one.", "It's an HMO through work"], "agent_said": ["What's your insurance?"]}
     assert asyncio.run(desk.check_insurance("c", "I'll take that one.", ctx))["status"] == "not_said"
     assert asyncio.run(desk.check_insurance("c", "HMO through work", ctx))["status"] == "need_carrier"
+
+
+def test_plain_yes_only_when_the_classifier_cant_answer():
+    from clinic_agent.confirm import plain_yes
+    for yes in ["Yes, that's correct. Please go ahead and send it there.", "Yeah, go ahead.", "That's right, thanks."]:
+        assert plain_yes(yes), yes
+    for other in ["Yes but make it 2 pm", "Yes, is that with Dr. Carter?", "Wait, no", "Mm-hmm", "Actually Tuesday",
+                  "Okay"]:
+        assert not plain_yes(other), other

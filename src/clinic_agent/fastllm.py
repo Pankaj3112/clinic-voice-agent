@@ -59,6 +59,7 @@ async def _via_vertex(prompt: str, schema: dict) -> str:
 
 async def json_call(prompt: str, schema: dict, name: str, budget_s: float = 3.0) -> dict:
     """Returns the parsed JSON object. Raises on any failure (timeout, provider error, bad JSON)."""
+    budget_s *= config.FASTLLM_BUDGET_SCALE
     if config.LLM_BACKEND == "openrouter":
         text = await asyncio.wait_for(_via_openrouter(prompt, schema, name), budget_s + 1)
     else:

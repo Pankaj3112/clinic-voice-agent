@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 
 from . import fastllm
@@ -40,6 +41,18 @@ SCHEMA = {
 }
 
 
+# Only used when the classifier can't answer (timeout, provider error). A plain, unconditional yes in the caller's
+# reply, with nothing that could be a correction or a question. Anything else stays "unclear" (no write). Without it a
+# slow model turned a clear "Yes, that's correct, please go ahead" into a refused write (eval Thu 10 Dec).
+PLAIN_YES = re.compile(r"(yes|yeah|yep|yup|correct|that'?s (right|correct|perfect)|sounds (good|great|perfect)|"
+                       r"(please )?go ahead|perfect|exactly)\b", re.I)
+NOT_PLAIN = re.compile(r"\b(but|wait|actually|no|not|instead|change|rather|hold on|hang on|unless|if|or)\b|\?", re.I)
+
+
+def plain_yes(reply: str) -> bool:
+    return bool(PLAIN_YES.match(reply.strip())) and not NOT_PLAIN.search(reply)
+
+
 async def classify(action: str, readback: str, reply: str) -> dict:
     """Returns {"verdict": "yes"|"no"|"unclear", "reason": str, "ms": int}. Fails closed (unclear)."""
     t = time.perf_counter()
@@ -47,12 +60,14 @@ async def classify(action: str, readback: str, reply: str) -> dict:
         return {"verdict": "unclear", "reason": "missing read-back or reply", "ms": 0}
     prompt = PROMPT.format(action=action, readback=json.dumps(readback), reply=json.dumps(reply))
     try:
-        # A write waits on this, so it gets a hard budget (fastllm: Vertex 3 s, then OpenRouter).
+        # A write waits on this, so it gets a hard budget (fastllm: Vertex 3 s, then OpenRouter; then a
+        # strict plain-yes check, so a slow provider doesn't refuse a clear yes).
         out = await fastllm.json_call(prompt, SCHEMA, "verdict", budget_s=3.0)
         if out.get("verdict") not in ("yes", "no", "unclear"):
             out = {"verdict": "unclear", "reason": f"bad output {str(out)[:80]}"}
     except Exception as e:  # any failure means no write
         log.warning("confirm classifier failed: %r", e)
-        out = {"verdict": "unclear", "reason": f"classifier error: {type(e).__name__}"}
+        out = ({"verdict": "yes", "reason": f"classifier error ({type(e).__name__}); plain yes in the reply"}
+               if plain_yes(reply) else {"verdict": "unclear", "reason": f"classifier error: {type(e).__name__}"})
     out["ms"] = round((time.perf_counter() - t) * 1000)
     return out

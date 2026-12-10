@@ -108,6 +108,7 @@ class Receptionist(Agent):
         self._turn_conf: tuple[float, list[str]] | None = None  # this turn's speech-to-text confidence, unsure words
         self._unclear_turns: set[str] = set()  # caller turns speech-to-text wasn't sure about: never used as facts
         self._unclear_streak = 0
+        self._waiting: str | None = None  # a handoff refused until a detail is asked or read back: not sent yet
         self.hang_up = None  # set by the live worker: ends the call. Text evals leave it unset and read `ended`.
         self.ended = False
 
@@ -166,6 +167,12 @@ class Receptionist(Agent):
                 out.emergency_line = config.EMERGENCY_LINE + (
                     config.EMERGENCY_LINE_SELF_HARM if "self-harm" in flag["flags"] else "")
                 return out
+        if self._waiting:
+            # The model was told "call handoff after they confirm" and, once, said "I've updated your request" without
+            # calling it (eval Thu 10 Dec). Code reminds it every turn until the handoff goes through.
+            out.notes.append(f"NOT SENT YET: your handoff ({self._waiting}) is still waiting. As soon as the caller has "
+                             "given or confirmed the detail, call handoff with it. Until it's queued, don't say it's "
+                             "been passed on or updated.")
         unclear = confidence is not None and (confidence < config.ASR_MIN_CONFIDENCE or bool(unsure_words))
         if not unclear:
             self._unclear_streak = 0
@@ -200,6 +207,10 @@ class Receptionist(Agent):
         """Holding line + tool call in parallel; the result waits for the holding line to finish (bounded)."""
         h = self._filler(context, tool)
         result = await self.clinic.tool(tool, args, ctx)
+        if tool == "handoff":
+            st = result.get("status")
+            self._waiting = (args.get("reason") or "request") if st in ("missing_details", "read_back_number") else (
+                None if st in ("queued", "emergency") else self._waiting)
         if h is not None and not h.done():
             try:
                 await asyncio.wait_for(h.wait_for_playout(), FILLER_WAIT_S)
@@ -225,7 +236,9 @@ class Receptionist(Agent):
 
     @function_tool()
     async def find_patient(self, context: RunContext, name: str, date_of_birth: str, phone: str | None = None) -> str:
-        """Verify the caller. Returns their first name and upcoming appointments (labels A1, A2...).
+        """Verify the caller. Returns their first name and upcoming appointments (labels A1, A2...). Only when they
+        want something about their own record (an appointment, a refill, results, records). Never for a clinic question
+        (hours, address, parking), even if they offer their date of birth.
 
         Args:
             name: The caller's full name as they said or spelled it.
@@ -364,7 +377,9 @@ class Receptionist(Agent):
         Args:
             reason: A few words, e.g. "records request" or "billing question".
             summary: For the staff member: the caller's name first, then what they want, then any deadline or timing
-                in their own words, and any phone or fax number they gave (with what it's for).
+                in their own words, and any phone or fax number they gave (with what it's for). Ask for what the team
+                needs first: the pharmacy for a prescription, the fax number for records. The task can't be edited
+                after the call.
             emergency: True only if the caller describes something that may be a medical emergency now.
             urgent: True if the caller has a deadline sooner than the callback window, or insists it's today.
             callback_number: Only if they gave a different number to call back on.

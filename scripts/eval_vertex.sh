@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 export LLM_BACKEND=vertex GCP_PROJECT=your-gcp-project GCP_LOCATION=global
 # The prompt as deployed (compose.vm.yaml sets VOICE_FILLERS=1): "don't announce lookups"
 export VOICE_FILLERS=1
+# Vertex only: an empty key turns off the OpenRouter fallback (agent, classifiers, caller), so every result is from one
+# model and no OpenRouter credit is used. Live calls keep the fallback (a stalled turn there is dead air).
+export OPENROUTER_API_KEY=
 export CLINIC_NOW=${CLINIC_NOW:-$(date -d "next monday" +%Y-%m-%dT09:00)}
 for p in $(pgrep -f "uvicorn clinic_agent.api:app"); do [ "$(cat /proc/$p/comm)" != bash ] && kill "$p"; done
 sleep 2

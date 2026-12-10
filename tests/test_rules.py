@@ -179,7 +179,53 @@ def test_insurance_needs_an_answer_not_small_talk():
         return asyncio.run(Receptionist(ehr=None, store=MemStore()).check_insurance("c", carrier, ctx))["status"]
 
     picked = ["I'd like a new patient visit", "I'll take that one."]
-    assert check("I'll take that one.", picked, ["Monday at 1 or Wednesday at 1:30?"]) == "need_carrier"
+    assert check("I'll take that one.", picked, ["Monday at 1 or Wednesday at 1:30?"]) == "not_said"
     assert check("Christus", picked + ["Christus"], ["Which?"]) == "not_said"  # insurance never came up
     assert check("Christus", picked + ["Christus"], ["What's the name of your insurance?"]) == "not_accepted"
     assert check("Aetna", ["do you take Aetna?"], ["Hi"]) == "accepted"
+
+
+def test_clinic_questions_need_no_identification(tmp_path):
+    desk, store = _desk(tmp_path)
+    said = ["Is this the clinic with a Starbucks across the street?", "My birthday is 14 October 1988 if you need it",
+            "Sarah Jenkins"]
+    r = asyncio.run(desk.find_patient("c", "Sarah Jenkins", "1988-10-14", ctx={"caller_said": said}))
+    assert r["status"] == "no_need" and not store.call_tasks("c")
+    from clinic_agent.service import PATIENT_NEED
+    for need in ["I need to move my appointment", "my metformin refill", "I need to talk to a person",
+                 "can I see a doctor today", "my daughter has a fever", "fax my lab results"]:
+        assert PATIENT_NEED.search(need.lower()), need
+    for question in ["what are your hours?", "I see it on my map now", "is there parking?", "this was a test call"]:
+        assert not PATIENT_NEED.search(question.lower()), question
+
+
+def test_handoff_asks_for_what_the_team_needs_first(tmp_path):
+    desk, store = _desk(tmp_path)
+    r = asyncio.run(desk.handoff("c", "refill issue", "Hannah: metformin refill never arrived", ctx={"caller_said": []}))
+    assert r["status"] == "missing_details" and "pharmacy" in r["message"] and not store.call_tasks("c")
+    r = asyncio.run(desk.handoff("c", "refill issue", "Hannah: metformin refill never arrived", ctx={"caller_said": []}))
+    assert r["status"] == "queued"  # asked once; they didn't know
+    desk, store = _desk(tmp_path / "b")
+    r = asyncio.run(desk.handoff("c", "records request", "Daniel: fax lab results to his cardiologist",
+                                 ctx={"caller_said": []}))
+    assert r["status"] == "missing_details" and "fax number" in r["message"]
+    q = asyncio.run(desk.handoff("c", "medical question", "Ana asks if ibuprofen is ok with her medicine",
+                                 ctx={"caller_said": []}))
+    assert q["status"] == "queued"  # not a refill: nothing extra to ask
+
+
+def test_small_talk_doesnt_use_up_the_insurance_ask():
+    class MemStore:
+        def __init__(self):
+            self.d = {}
+
+        def set_state(self, c, k, v):
+            self.d[k] = v
+
+        def state(self, c, k, default=None):
+            return self.d.get(k, default)
+
+    desk = Receptionist(ehr=None, store=MemStore())
+    ctx = {"caller_said": ["I'll take that one.", "It's an HMO through work"], "agent_said": ["What's your insurance?"]}
+    assert asyncio.run(desk.check_insurance("c", "I'll take that one.", ctx))["status"] == "not_said"
+    assert asyncio.run(desk.check_insurance("c", "HMO through work", ctx))["status"] == "need_carrier"

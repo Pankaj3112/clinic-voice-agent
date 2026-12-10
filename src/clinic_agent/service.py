@@ -107,6 +107,15 @@ def is_readback(text: str, at: datetime, *also: datetime | None) -> bool:
     return any(re.search(x, t) for x in times) and any(re.search(d, t) if "\\" in d else d in t for d in days)
 
 
+# Words that show the caller wants something about their own record (or a family member's): only then is there a
+# reason to identify them. Deliberately wide: a miss only costs one "how can I help?".
+PATIENT_NEED = re.compile(r"appoint|book|schedul|cancel|resched|\bmove\b|refill|prescri|medic|pill|pharmac|result|\blabs?\b"
+                          r"|record|\bfax|form\b|letter|referr|\bbill|invoice|charge|insur|blood work|scan|x.?ray|doctor"
+                          r"|\bdr\b|nurse|see (a|the|my|dr|someone)\b|visit|talk to|speak (to|with)|a person|someone|sick|\bill\b|pain|hurt|fever|cough|symptom|message|call (me )?back"
+                          r"|portal|vaccin|\bshots?\b|\bmy (son|daughter|kid|child|baby|husband|wife|mom|mother|dad|father)"
+                          r"|\bmy (account|file|chart)|new patient|register|follow.?up|physical|check.?up|come in")
+
+
 NOT_VERIFIED_RULES = ("Identification is over for this call: don't ask for their date of birth or name again, don't share "
                       "anything about any appointment, don't offer to register them as a new patient, and never say "
                       "they're not in the system.")
@@ -232,12 +241,19 @@ class Receptionist:
                     "upcoming_appointments": await self._appointment_list(call_id, v[0])}
         if self._locked(call_id):
             return self._not_verified(call_id, name, ctx)
+        turns = (ctx or {}).get("caller_said")
+        if config.GROUNDING_CHECK and turns is not None and not PATIENT_NEED.search(" ".join(turns).lower()):
+            # A clinic question needs no identification. A caller asking for directions offered a birthday "in case you
+            # need it"; the model looked them up anyway and a failed match created a task for nothing (1 in 5 runs
+            # even with the rule in the prompt and the tool definition, eval Thu 10 Dec).
+            return {"status": "no_need", "message": "Nothing was looked up: the caller hasn't asked for anything about "
+                    "their own record, so don't ask for their name or date of birth. Answer what they asked, then ask "
+                    "if there's anything else."}
         try:
             dob = date.fromisoformat(date_of_birth)
         except ValueError:
             return {"status": "bad_input", "message": "date_of_birth must be YYYY-MM-DD. Ask the caller for it again."}
         # v3: the values must come from the caller, not the model. Doesn't use up a verification attempt.
-        turns = (ctx or {}).get("caller_said")
         if config.GROUNDING_CHECK and turns is not None:
             if not grounding.said_date(" ".join(turns), dob):
                 return {"status": "not_said", "message": "The caller hasn't said this date of birth. Don't call "
@@ -352,6 +368,10 @@ class Receptionist:
         match = next((name for name, aliases in config.INSURANCE.items()
                       if any(re.search(rf"\b{re.escape(a)}\b", said) for a in aliases)
                       or any(grounding.similar(w, a.replace(" ", "")) for w in words for a in aliases)), None)
+        if not match and not words and not any(w in config.PLAN_TYPE_WORDS for w in said.split()):
+            # Small talk passed as the carrier: not an answer, and it mustn't use up the one ask (eval Thu 10 Dec).
+            return {"status": "not_said", "message": "That isn't an answer about insurance. Ask once: \"And what's the "
+                    "name of your insurance?\", then pass what they say."}
         if not match and not words:  # only a plan type or "not sure": nothing to look up
             if self.store.state(call_id, "carrier_asked"):
                 self.store.set_state(call_id, "insurance", {"said": carrier, "carrier": None, "accepted": True,
@@ -703,6 +723,20 @@ class Receptionist:
         if callback_number and config.GROUNDING_CHECK and ctx is not None and not grounding.said_phone(turns, callback_number):
             return {"status": "not_said", "message": "The caller hasn't said this callback number. Leave callback_number "
                     "empty unless they give a different number to call back on."}
+        # The one detail the team can't act without, asked for before the task exists: handed off first, the caller
+        # gave the pharmacy or fax number afterwards and hung up, or the follow-up never reached the task (eval Thu 10
+        # Dec). Asked once; if they don't know, the next call goes through.
+        about = (reason + " " + summary).lower()
+        need = None
+        if re.search(r"\bfax", about) and not grounding.phone_numbers(summary):
+            need = ("fax", "the fax number it should go to")
+        elif (re.search(r"refill", about) or re.search(r"prescription", about) and re.search(r"arriv|receiv|sent|wrong",
+                about)) and not re.search(r"pharmac|cvs|walgreens|rite aid", about):
+            need = ("pharmacy", "which pharmacy it should go to (name and street)")
+        if need and not self.store.state(call_id, f"asked_{need[0]}"):
+            self.store.set_state(call_id, f"asked_{need[0]}", True)
+            return {"status": "missing_details", "message": f"Nothing was sent yet. Ask {need[1]}, then call handoff "
+                    "with it in the summary. If they don't know, call handoff again without it."}
         # Every phone or fax number the caller gave (minus ones they corrected) must reach the team: the task can't be
         # edited after the call.
         text = re.sub(r"\D", "", summary + " " + (callback_number or ""))

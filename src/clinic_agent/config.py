@@ -91,6 +91,10 @@ PLAN_WORDS = ["hmo", "ppo", "epo", "pos", "hdhp", "plan", "insurance", "through"
               "an", "a", "the", "i", "think", "dont", "know", "not", "sure", "um", "uh", "card", "health",
               "ill", "take", "that", "this", "one", "yes", "please", "ok", "okay", "is", "with", "from", "have", "got",
               "me", "works", "go", "ahead", "sounds", "good", "great", "fine", "thanks", "thank", "you"]
+# Of those, the words that make an answer about insurance (a plan type, "not sure", "through work"). An answer with
+# none of them ("I'll take that one.") isn't one, and doesn't use up the one ask for the company name.
+PLAN_TYPE_WORDS = ["hmo", "ppo", "epo", "pos", "hdhp", "plan", "insurance", "employer", "work", "card", "health", "sure",
+                   "know"]
 # v2 (hill-climb step 1): writes need a code-checked read-back of the exact day + time. 0 reproduces v1.
 READBACK_CHECK = os.environ.get("READBACK_CHECK", "1") == "1"
 # v3 (hill-climb step 2): find_patient refuses a date of birth / phone the caller never said. 0 = v2.

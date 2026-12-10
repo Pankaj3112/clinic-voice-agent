@@ -443,15 +443,19 @@ class Receptionist:
                 f"- Hours: {config.HOURS_SPOKEN}.\n"
                 f"- Right now the clinic is {timeutil.open_state()}.")
 
-    async def red_flag(self, call_id: str, text: str, flags: list[str]) -> dict:
+    async def red_flag(self, call_id: str, text: str, flags: list[str], verdict: str | None = None) -> dict:
         """Called by the worker's code (not the model) when a caller turn matches the clinic's red-flag list.
         Creates the urgent task itself, so on-call staff are alerted even if the model does nothing."""
         if self._emergency(call_id):
             return {"status": "already_flagged"}
         v = self._verified(call_id)
-        tid = self.store.add_task(call_id, "emergency", "red flag: " + ", ".join(flags),
+        # The classifier's verdict goes on the task: "error" means it couldn't answer in time and the call took the
+        # emergency path anyway (fail safe), so staff can tell a likely false alarm from a confirmed one.
+        why = {"error": " (checker didn't answer in time; treated as an emergency to be safe)",
+               "unsure": " (checker unsure; treated as an emergency)"}.get(verdict or "", "")
+        tid = self.store.add_task(call_id, "emergency", "red flag: " + ", ".join(flags) + why,
                                   f"Caller said: \"{text[:200]}\"", v[0] if v else None)
-        return {"status": "flagged", "flags": flags, "task_id": tid}
+        return {"status": "flagged", "flags": flags, "verdict": verdict, "task_id": tid}
 
     async def find_slots(self, call_id: str, from_date: str, to_date: str | None = None, part_of_day: str = "any",
                          doctor: str | None = None, same_as: str | None = None, visit_type: str | None = None,

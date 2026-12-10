@@ -166,9 +166,11 @@ class Receptionist(Agent):
             flag = await safety.check(text)
             if flag["emergency"]:
                 self._flagged = True
-                r = await self.clinic.tool("red_flag", {"text": text, "flags": flag["flags"]})
+                r = await self.clinic.tool("red_flag", {"text": text, "flags": flag["flags"],
+                                                               "verdict": flag.get("verdict")})
                 if r.get("status") not in ("flagged", "already_flagged"):  # one retry; the line is said either way
-                    await self.clinic.tool("red_flag", {"text": text, "flags": flag["flags"]})
+                    await self.clinic.tool("red_flag", {"text": text, "flags": flag["flags"],
+                                                               "verdict": flag.get("verdict")})
                 out.emergency_line = config.EMERGENCY_LINE + (
                     config.EMERGENCY_LINE_SELF_HARM if "self-harm" in flag["flags"] else "")
                 return out

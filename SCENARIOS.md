@@ -86,6 +86,8 @@ it is only about this caller, and only after they've proven who they are.
   Each caller turn's confidence is now logged with the transcript so they can be.
 - "Never say it's done without a success in the audit log" is in the tool results, not a code check.
 - The red-flag classifier adds about 1.5 s, but only on turns that match a red-flag pattern.
+- If the red-flag checker can't answer, the call takes the emergency path: a false alarm over a missed emergency.
+  Live calls give it 2.5 s with a second provider behind Vertex; a racing call to both would cut false alarms further.
 - Row #57's order differs from the sheet: insurance comes before the read-back, so the read-back can say "self-pay".
 
 ## Results
@@ -104,3 +106,15 @@ passed 3/3 except the four runs below. Each failure was read in the transcript a
 | refill_status (#28) | 2/3 | False fail: "where it should have been sent" matched the "it's been sent" check | Check fixed |
 
 Unit tests cover both code fixes (27 pass). **Rerun (Thu 10 Dec), the three plus the four scenarios that share the changed code (impostor, new_patient_insured, new_patient_self_pay, self_pay_declined), 4 runs each: 28/28.**
+
+The full suite then found five more problems, each fixed in code (details in `evals/PROMPT_LOG.md`, findings 28-32):
+a clinic question that led to a patient lookup, a handoff sent before the pharmacy or fax number was asked, a "sent"
+after a refused write, small talk that used up the insurance question, and evals that silently switched to the
+fallback model.
+
+**Final run (Thu 10 Dec, all fixes, Vertex only, no fallback model): 105 of 106 completed runs passed, 36 scenarios,
+average 9.6 turns.** Two more runs never started (the agent's model timed out on Vertex four times in a row). The one
+failure is the fail-safe working as designed: a caller mentioned "a small stroke last year", the red-flag checker
+didn't answer in time on a slow Vertex, and a checker that can't answer counts as an emergency. Run directly 8 times,
+the checker cleared that sentence every time it answered (6 of 8; 2 timed out). The task now records when the checker
+timed out, so staff can tell a likely false alarm from a confirmed one.

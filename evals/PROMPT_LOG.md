@@ -192,3 +192,33 @@ the deployed prompt (`VOICE_FILLERS=1`).
     "I'll take that one." did. check_insurance now ignores small talk and needs insurance to have come up before it
     can say no.
 
+## Thu 10 Dec: the full suite on the fixed build
+
+| Run | Change | Result |
+|---|---|---|
+| v6c | Findings 26-27 | **107/108**. One fail: landmark_not_known (finding 28) |
+| v6d | Prompt v4.1 + tool definition: clinic questions need no identification | landmark_not_known still looked the caller up in 1 of 5 runs |
+| v6e | Finding 28 in code | Stopped at the 2 h limit after 102 runs: 97 pass. Five fails (findings 29-31) |
+| v6f | Findings 29-31 | 11 affected scenarios × 3: **33/33**, but 32 turns had switched to OpenRouter (finding 32) |
+| v7a/b | Vertex only | 43/54 and 52/54: almost all fails were the 3 s checks timing out on slow Vertex (finding 32) |
+| v8a/b | Budgets ×3 for Vertex-only evals; plain-yes fallback; NOT DONE note for refused writes | **54/54 and 51/54 = 105 of 106 completed**, 2 runs never started (Vertex timeouts). The one fail: a red-flag checker timeout counted as an emergency (fail-safe) |
+
+28. **A clinic question became a patient lookup.** A caller asking for the address offered a birthday "in case you
+    need it"; the model asked for their name, the lookup failed, and a "couldn't verify" task was made for nothing.
+    The rule in the prompt and the tool definition still failed 1 in 5, so `find_patient` now refuses (`no_need`)
+    until the caller has said anything about their own care. The word list is wide on purpose: a miss costs one
+    "how can I help?". Checked against every past run: every real lookup passes, only the landmark call is stopped.
+29. **Handoffs sent before the team had what it needs.** A refill problem without the pharmacy, a records request
+    without the fax number; the caller gave it afterwards and hung up, or the update never reached the task. Handoff
+    now asks once for the pharmacy or fax number before the task exists.
+30. **"I've sent it" after a refused write.** After a `read_back_number` or `not_confirmed`, the model read back,
+    got the yes, and said "updated" or "sent" without calling the tool again. Code now adds a NOT DONE note every
+    turn until the write succeeds.
+31. **Small talk used up the insurance question** (side effect of finding 27). "I'll take that one." is now not an
+    answer at all, so the one ask for the company name is still there.
+32. **Evals that quietly measured another model, then the network.** Vertex was slow on Thu 10 Dec; the fallback
+    moved 32 turns to OpenRouter (another provider, and credit). With the fallback off, the 3 s yes-checks timed
+    out and refused correct writes. Evals now run Vertex only with the classifier budgets ×3
+    (`FASTLLM_BUDGET_SCALE`), and a classifier error falls back to a strict plain-yes check (a clear "yes, go ahead"
+    with no "but", "wait", "no" or question). Live calls keep the tight budgets and the fallback provider.
+

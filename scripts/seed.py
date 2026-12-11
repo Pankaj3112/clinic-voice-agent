@@ -108,10 +108,18 @@ def main() -> None:
         # re-PUTs every slot and seeded appointment, which restores their original state.
         # Patients registered on calls (and their Coverage) can't be deleted while appointments point at them:
         # retire them instead (Patient.active = false, Coverage cancelled); lookups skip inactive patients.
-        retire = {"Appointment": ("status", "cancelled"), "Patient": ("active", False), "Coverage": ("status", "cancelled")}
-        for rtype, (field, value) in retire.items():
-            r = http.get(f"/{rtype}", params={"identifier": f"{config.IDENTIFIER_SYSTEM}|", "_count": 500})
-            made = [e["resource"] for e in r.json().get("entry", [])]
+        # Only the ones not retired yet, following every page: after ~500 eval runs one page no longer held them all,
+        # and a booking from the previous run survived the reset (eval Fri 11 Dec).
+        retire = {"Appointment": ("status", "cancelled", {"status": "booked,pending,proposed"}),
+                  "Patient": ("active", False, {"active": "true"}),
+                  "Coverage": ("status", "cancelled", {"status": "active"})}
+        for rtype, (field, value, live) in retire.items():
+            made, url, params = [], f"/{rtype}", {"identifier": f"{config.IDENTIFIER_SYSTEM}|", "_count": 200, **live}
+            while url:
+                page = http.get(url, params=params).json()
+                made += [e["resource"] for e in page.get("entry", [])]
+                url = next((ln["url"] for ln in page.get("link", []) if ln.get("relation") == "next"), None)
+                params = None
             for x in made:
                 if x.get(field) != value:
                     x[field] = value

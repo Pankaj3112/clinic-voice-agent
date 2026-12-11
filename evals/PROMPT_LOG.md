@@ -222,3 +222,63 @@ the deployed prompt (`VOICE_FILLERS=1`).
     (`FASTLLM_BUDGET_SCALE`), and a classifier error falls back to a strict plain-yes check (a clear "yes, go ahead"
     with no "but", "wait", "no" or question). Live calls keep the tight budgets and the fallback provider.
 
+
+## Fri 11 Dec: checked against the sheet's own "Never" lines, all 80 rows
+
+Every one of the ten rows' "Expected" and "Never" lines was checked against the code, and all 80 rows mapped
+(COVERAGE.md). Prompt v4.2.
+
+33. **Garble was taken as a goodbye** (row #73: "Never treat garble as a 'no' to 'anything else?' and end the call").
+    Nothing stopped it. `end_call` is now refused right after an unclear turn (allowed after three in a row: the line
+    is unusable). Eval `garbled_anything_else`.
+34. **A caller who can't be understood left nothing for the team** (row #73: after two tries, hand off with what you
+    have, "Caller (no name given)"). The second-unclear note now says so. Eval `all_unclear`.
+35. **The closed-clinic line promised two things** ("within 24 to 48 hours once the clinic reopens, Monday at 9").
+    Row #46: the reopening replaces the window. Now "the team will pick it up when the clinic reopens, Monday...".
+36. **Refills had their own timeframe** ("usually handled within two business days"); row #28: never a timeframe other
+    than the callback window. The refill line now gives the same window, and counts as the one time it's said.
+37. **Read-backs that said it was already done** ("I have you booked for Monday at 10, shall I go ahead?", about 7 in
+    108 runs; row #1: never "booked" before the write). Nothing is written before the yes, so this is wording only.
+    First tried as a code check in `is_readback`: in v9a it also refused ordinary read-backs ("I have you down for a
+    sick visit... shall I go ahead and book that?"), and since the refusal didn't say why, the model retried the same
+    line until the caller gave up (10 failed runs). Reverted the same day; it's a prompt line now. A code check whose
+    refusal doesn't name what to change is worse than none.
+38. **Bare "that's cancelled", then a rebooking pitch to everyone** (row #18). The cancel result now says to name the
+    appointment and offer a new time only if asked.
+39. **Callers from another office could be looked up** (rows #51, #55, patient privacy): a third party can know the
+    patient's name and date of birth. `find_patient` now refuses when the caller said they're calling from an office
+    or organisation, or asked whether someone is a patient; the result says to take name, organisation and need, and
+    hand off. Eval `third_party_office`.
+40. **"One second, let me find my card", then hung up on** (row #75, 68 real calls). A caller who asked for a moment is
+    now left alone through the first silence.
+
+The knowledge base got its own test (`evals/kb_eval.py`, 30 questions, found / not found / no price): 90/90.
+The dashboard log now shows what code added to the model's context (the unclear-audio and not-done notes) and the
+context size per turn by part.
+41. **"They'll be in touch as soon as they can"** (row #46, 1 of 3 in v9b): pushed twice for a transfer, the model
+    improvised a timing. Once a request is with the team, a caller turn that pushes on timing ("today", "transfer",
+    "how long") now gets a code note before the reply: one sentence, no time words, update the task if there's a new
+    fact. person_today 3/3 after.
+42. **The eval reset stopped resetting** (harness bug, not the agent). `seed.py --reset` read one page of 500 agent-made
+    appointments; after ~1,600 eval bookings the newest weren't on it, so a run started with the previous run's
+    booking and "exactly one appointment" checks failed (5 runs in v9c). It now reads only unretired ones and follows
+    every page. Rerun of the 9 affected scenarios: 27/27.
+43. **A knowledge-base answer dropped the detail the caller needed** (parking without "entrance on Elm Street", 1 run).
+    The lookup prompt now keeps the details a caller acts on. kb_eval: every answer that came back was right (78/78);
+    12 of 90 lookups timed out at 3 s on a slow Vertex evening with the fallback provider off.
+
+| Run | Change | Result |
+|---|---|---|
+| v9a | Findings 33-40, incl. the `is_readback` code check | 46/57: 10 fails from that check (finding 37, reverted), 1 Vertex timeout on a lookup (handled correctly) |
+| v9b | Check reverted | 59/60: one "as soon as they can" (finding 41) |
+| v9c | Finding 41 | 54/60: 5 fails from the eval reset (finding 42), 1 lookup missing a detail (finding 43) |
+| v9d | Findings 42-43 | The 9 affected scenarios × 3: **27/27** |
+44. **Two rules collided on a garbled call** (v9e, all_unclear 1 of 3). The agent rightly handed off as "Caller (no
+    name given)", but handoff's one-time ask for the pharmacy (finding 29) held the task; the caller couldn't be
+    understood and hung up, so the team got nothing. On a line unclear twice in a row, handoff no longer holds the
+    task for a detail: the team asks on the callback.
+45. **The refill tool didn't count the agent's own question** (v9f, unclear_pharmacy 1 of 4). The agent had asked for
+    the pharmacy twice, the caller said "never mind, they have it on file", and `request_refill(pharmacy_unknown)`
+    still answered "ask once which pharmacy". The model kept asking, then said it would pass it on without doing so.
+    A pharmacy question the agent already asked now counts. (In the same run the simulated caller forgot to mark its
+    second line as garbled, which is why the agent asked again at all.)

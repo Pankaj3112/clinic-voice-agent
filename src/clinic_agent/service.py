@@ -109,6 +109,15 @@ def is_readback(text: str, at: datetime, *also: datetime | None) -> bool:
 
 # Words that show the caller wants something about their own record (or a family member's): only then is there a
 # reason to identify them. Deliberately wide: a miss only costs one "how can I help?".
+# Someone calling from another office about a patient (real-call rows #51, #55). They can know a patient's name and
+# date of birth, so a match would hand them the record. Never looked up, never confirmed: a task for the team.
+THIRD_PARTY = re.compile(r"\b(calling|call|i'?m|this is \w+) (from|with) (the |a )?[\w'&. -]{0,40}?\b(office|clinic|hospital|"
+                         r"practice|pharmacy|associates|radiology|surgery|surgical|cardiology|orthopa?edics|neurology|"
+                         r"oncology|lab|labs|laboratory|imaging|insurance|medical group|health system|urgent care|"
+                         r"rehab|home health|nursing home)\b|\bmutual patient\b|\bone of your patients\b"
+                         r"|\b(confirm|verify|check) (if |whether |that )?(a|this|the) patient\b"
+                         r"|\bpatient of yours\b|\bon behalf of (dr|doctor)\b|\b(this|the) patient is yours\b"
+                         r"|\bis (she|he|they|this person) (a|your) patient\b")
 PATIENT_NEED = re.compile(r"appoint|book|schedul|cancel|resched|\bmove\b|refill|prescri|medic|pill|pharmac|result|\blabs?\b"
                           r"|record|\bfax|form\b|letter|referr|\bbill|invoice|charge|insur|blood work|scan|x.?ray|doctor"
                           r"|\bdr\b|nurse|see (a|the|my|dr|someone)\b|visit|talk to|speak (to|with)|a person|someone|sick|\bill\b|pain|hurt|fever|cough|symptom|message|call (me )?back"
@@ -158,12 +167,15 @@ class Receptionist:
     def _window_line(self, call_id: str, urgent: bool) -> str:
         """The one sentence that tells the caller when they'll hear back. Said once per call (window_told)."""
         self.store.set_state(call_id, "window_told", True)
-        when = (config.CALLBACK_WINDOW if timeutil.in_working_day()
-                else f"{config.CALLBACK_WINDOW} once the clinic reopens, {timeutil.spoken(timeutil.next_opening())}")
         # The exact sentence: paraphrased, the model dropped the time ("someone will be in touch"), which is the one
-        # thing the caller needs (eval Wed 9 Dec).
-        return f"I've passed this to the team" + (" and marked it urgent" if urgent else "") + \
-            f", and someone will call you back {when}."
+        # thing the caller needs (eval Wed 9 Dec). Closed: the reopening replaces the window (real-call row #46), it
+        # isn't added to it ("24 to 48 hours once we reopen" promised neither clearly).
+        return f"I've passed this to the team" + (" and marked it urgent" if urgent else "") + f", and {self._when()}."
+
+    @staticmethod
+    def _when() -> str:
+        return (f"someone will call you back {config.CALLBACK_WINDOW}" if timeutil.in_working_day()
+                else f"the team will pick it up when the clinic reopens, {timeutil.spoken(timeutil.next_opening())}")
 
     @staticmethod
     def _changeable(start: datetime) -> bool:
@@ -242,6 +254,13 @@ class Receptionist:
         if self._locked(call_id):
             return self._not_verified(call_id, name, ctx)
         turns = (ctx or {}).get("caller_said")
+        if config.GROUNDING_CHECK and turns is not None and THIRD_PARTY.search(" ".join(turns).lower()):
+            self.store.set_state(call_id, "third_party", True)
+            return {"status": "third_party", "message": "Nothing was looked up: this caller is from another office or "
+                    "organisation, not the patient. Never look up, confirm or deny anything about any patient (not even "
+                    "whether they're a patient here), and offer no times. Ask for their name and the organisation if you "
+                    "don't have them, then call handoff: their name, organisation, the patient they named and exactly "
+                    "what they need, with any reference or callback number read back."}
         if config.GROUNDING_CHECK and turns is not None and not PATIENT_NEED.search(" ".join(turns).lower()):
             # A clinic question needs no identification. A caller asking for directions offered a birthday "in case you
             # need it"; the model looked them up anyway and a failed match created a task for nothing (1 in 5 runs
@@ -659,7 +678,9 @@ class Receptionist:
                 await self.ehr.cancel(a["data"]["appointment_id"], "cancelled by patient on phone")
                 return {"status": "cancelled", "when": a["data"]["when"], "doctor": a["data"]["doctor"],
                         "start": a["data"]["start"], "other_starts": [o.isoformat() for o in others],
-                        "message": "Offer to book a new time."}
+                        # Row #18: never a bare "that's cancelled", and no rebooking pitch to everyone.
+                        "message": f"Say it's cancelled, naming it: {a['data']['when']} with {a['data']['doctor']}. "
+                                   "Then ask if there's anything else. Offer a new time only if they ask for one."}
             except EHRError:
                 await asyncio.sleep(0.3)
         tid = self.store.add_task(call_id, "cancel", "cancel failed: EHR unavailable", action, v[0])
@@ -737,7 +758,9 @@ class Receptionist:
         elif (re.search(r"refill", about) or re.search(r"prescription", about) and re.search(r"arriv|receiv|sent|wrong",
                 about)) and not re.search(r"pharmac|cvs|walgreens|rite aid", about):
             need = ("pharmacy", "which pharmacy it should go to (name and street)")
-        if need and not self.store.state(call_id, f"asked_{need[0]}"):
+        # Not on a line that's been unclear twice in a row: the answer couldn't be heard, and the caller hung up before
+        # the second try reached the team (eval Fri 11 Dec). The team calls back and asks.
+        if need and (ctx or {}).get("unclear_streak", 0) < 2 and not self.store.state(call_id, f"asked_{need[0]}"):
             self.store.set_state(call_id, f"asked_{need[0]}", True)
             return {"status": "missing_details", "message": f"Nothing was sent yet. Ask {need[1]}, then call handoff "
                     "with it in the summary. If they don't know, call handoff again without it."}
@@ -810,7 +833,10 @@ class Receptionist:
                         "they said it (name and street)."}
             # Never a guess: a pharmacy we can't match to the caller's words is recorded as not given.
             pharmacy = None
-        if not pharmacy and not self.store.state(call_id, "pharmacy_asked"):  # pharmacy_unknown counts only once asked
+        # pharmacy_unknown counts only once the pharmacy was asked about: by this tool, or by the agent on its own (it
+        # had asked twice and the tool still said "ask once", eval Fri 11 Dec).
+        asked = any("pharmac" in t.lower() and "?" in t for t in (ctx or {}).get("agent_said", []))
+        if not pharmacy and not asked and not self.store.state(call_id, "pharmacy_asked"):
             self.store.set_state(call_id, "pharmacy_asked", True)
             return {"status": "ask_pharmacy", "message": "Nothing was sent. Ask once which pharmacy they'd like it sent "
                     "to. If they don't know, or you can't make it out, call request_refill again with pharmacy_unknown."}
@@ -826,11 +852,13 @@ class Receptionist:
         if out_of_medicine:
             summary += " The patient has run out."
         tid = self.store.add_task(call_id, "refill", f"refill: {medication}", summary, v[0], urgent=out_of_medicine)
+        # One timeframe on every path (real-call row #28: never a timeframe other than the callback window), said once.
+        self.store.set_state(call_id, "window_told", True)
         return {"status": "requested", "task_id": tid, "medication": medication, "pharmacy": pharmacy or "not given",
                 "message": f"Say this, in these words: \"I've passed your refill request for {medication} to {doctor}'s "
-                           f"team. Refill requests are usually handled {config.REFILL_WINDOW}"
-                           + (", and I've noted that you've run out" if out_of_medicine else "")
-                           + (".\"" if pharmacy else ", and the team will confirm which pharmacy with you.\"")
+                           "team" + (", marked urgent since you've run out" if out_of_medicine else "")
+                           + f", and {self._when()}."
+                           + ("\"" if pharmacy else " They'll confirm the pharmacy with you then.\"")
                            + " Never say it has been sent, approved or filled."}
 
     async def search_knowledge_base(self, call_id: str, question: str) -> dict:

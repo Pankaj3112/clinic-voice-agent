@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 
 import httpx
@@ -57,6 +58,12 @@ class ClinicClient:
     async def transcript(self, role: str, text: str) -> None:
         try:
             await self.http.post(f"/api/calls/{self.call_id}/transcript", json={"role": role, "text": text})
+        except httpx.HTTPError:
+            pass
+
+    async def note(self, kind: str, **fields) -> None:
+        try:
+            await self.http.post(f"/api/calls/{self.call_id}/note", json={"kind": kind, **fields})
         except httpx.HTTPError:
             pass
 
@@ -113,6 +120,7 @@ class Receptionist(Agent):
         self._turn_conf: tuple[float, list[str]] | None = None  # this turn's speech-to-text confidence, unsure words
         self._unclear_turns: set[str] = set()  # caller turns speech-to-text wasn't sure about: never used as facts
         self._unclear_streak = 0
+        self._handed = False  # a request has reached the team on this call
         self._waiting: str | None = None  # a handoff refused until a detail is asked or read back: not sent yet
         self.hang_up = None  # set by the live worker: ends the call. Text evals leave it unset and read `ended`.
         self.ended = False
@@ -146,6 +154,19 @@ class Receptionist(Agent):
             for note in notes:
                 ctx.add_message(role="system", content=note)
             await self.update_chat_ctx(ctx)
+            if self.clinic:
+                for note in notes:
+                    kind = "unclear" if note.startswith("UNCLEAR") else "not_done" if note.startswith("NOT DONE") else \
+                        "pushback" if note.startswith("The caller is pushing") else "note"
+                    await self.clinic.note(kind, text=note)
+
+    def context_size(self) -> dict:
+        """Approximate tokens sent to the model on every turn (4 characters a token), by part."""
+        from livekit.agents.llm.utils import build_legacy_openai_schema
+        prompt = len(build_instructions("")) // 4
+        variables = len(self.instructions) // 4 - prompt
+        tools = sum(len(json.dumps(build_legacy_openai_schema(t))) for t in self.tools) // 4
+        return {"prompt": prompt, "variables": variables, "tools": tools, "n_tools": len(self.tools)}
 
     def say_and_hang_up(self, session: AgentSession, line: str) -> None:
         """Code speaks the line (not interruptible), then the call ends."""
@@ -180,6 +201,12 @@ class Receptionist(Agent):
             out.notes.append(f"NOT DONE YET: {self._waiting} hasn't gone through. If the caller has just confirmed or "
                              "given the detail, call it again now. Until it succeeds, never say it's done, sent, booked "
                              "or passed on.")
+        if self._handed and PUSHBACK.search(text.lower()):
+            # Row #46: pushed on timing, the model improvised "they'll be in touch as soon as they can" (1 in 3, v9b).
+            out.notes.append("The caller is pushing on timing. The team already has the request: say so in one short "
+                             "sentence. If they gave a new deadline or reason, call handoff with update=true and "
+                             "urgent=true first. Don't give or hint at any time: no \"soon\", \"as soon as\", "
+                             "\"shortly\", \"right away\" or \"today\", and no other number to call.")
         unclear = confidence is not None and (confidence < config.ASR_MIN_CONFIDENCE or bool(unsure_words))
         if not unclear:
             self._unclear_streak = 0
@@ -193,7 +220,10 @@ class Receptionist(Agent):
                              "that one thing again.")
         else:
             out.notes.append("UNCLEAR AUDIO, second time in a row: don't ask again. Say you're having trouble hearing "
-                             "that part, and carry on without it (for a refill: pharmacy_unknown).")
+                             "that part, and carry on without it (for a refill: pharmacy_unknown). If you still don't know "
+                             "what they need and nothing has been passed to the team yet, call handoff with what you do "
+                             "have: their name if you heard it clearly, otherwise \"Caller (no name given)\", and that "
+                             "the line was too unclear to understand the request.")
         return out
 
     def _filler(self, context: RunContext, tool: str):
@@ -215,6 +245,8 @@ class Receptionist(Agent):
         h = self._filler(context, tool)
         result = await self.clinic.tool(tool, args, ctx)
         st = result.get("status")
+        if tool == "handoff" and st == "queued":
+            self._handed = True
         if tool == "handoff":
             self._waiting = f"handoff: {args.get('reason') or 'request'}" if st in ("missing_details", "read_back_number") \
                 else (None if st in ("queued", "emergency") else self._waiting)
@@ -361,7 +393,7 @@ class Receptionist(Agent):
             pharmacy_unknown: True if they don't know the pharmacy or you couldn't make it out after asking.
             out_of_medicine: True if they said they've run out or are about to.
         """
-        ctx = {**self._confirmation(), **self._caller_said()}  # taken before the filler is spoken
+        ctx = {**self._confirmation(), **self._caller_said(), **self._agent_said()}  # taken before the filler is spoken
         return await self._run(context, "request_refill", {"medication": medication, "pharmacy": pharmacy,
                                                            "pharmacy_unknown": pharmacy_unknown,
                                                            "out_of_medicine": out_of_medicine}, ctx)
@@ -398,12 +430,18 @@ class Receptionist(Agent):
         """
         return await self._run(context, "handoff", {"reason": reason, "summary": summary, "emergency": emergency,
                                                     "urgent": urgent, "callback_number": callback_number,
-                                                    "update": update}, {**self._caller_said(), **self._agent_said()})
+                                                    "update": update}, {**self._caller_said(), **self._agent_said(),
+                                                                        "unclear_streak": self._unclear_streak})
 
     @function_tool()
     async def end_call(self, context: RunContext) -> str:
         """End the call. Only after the caller has said goodbye (or "that's all") and you've said goodbye back in
         the same reply. Never while they're still asking for something."""
+        # Garble is never a goodbye (real-call row #73: a garbled reply to "anything else?" was taken as a no and the
+        # call ended). Code refuses; after three unclear turns in a row the line is unusable and the call may end.
+        if 0 < self._unclear_streak < 3:
+            return ("Not ended: the caller's last words were unclear, so they may not have said goodbye. Ask once more, "
+                    "in a few words, if there's anything else.")
         self.ended = True
         if self.hang_up:
             context.speech_handle.add_done_callback(lambda _: self.hang_up())
@@ -460,6 +498,12 @@ def prewarm(proc: JobProcess) -> None:
 server.setup_fnc = prewarm
 
 
+PUSHBACK = re.compile(r"too late|today|right now|this (morning|afternoon)|\bnow\b|transfer|put me through|speak to "
+                      r"(someone|a person|a human)|real person|how long|when will|who('?s| is) going to call|urgent|asap")
+HOLD = re.compile(r"\b(one|a|just a) (sec|second|moment|minute|min)\b|\bhold on\b|\bhang on\b|\bgive me a (sec|second|"
+                  r"moment|minute)\b|\blet me (check|find|get|grab|look)\b")
+
+
 @server.rtc_session(agent_name=config.AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
     await ctx.connect()
@@ -510,16 +554,26 @@ async def entrypoint(ctx: JobContext) -> None:
 
     agent = Receptionist(clinic, info["context"])
     agent.hang_up = lambda: _background(_hang_up())
+    _background(clinic.note("context", **agent.context_size()))
 
     # Silence (a quarter of real calls had no caller speech at all): one "are you still there?", then end the call.
     # Never the greeting again, never a guessed intent.
-    away = {"n": 0}
+    # A caller who asked for a moment ("one second, let me find my card") is left alone the first time (row #75).
+    away = {"n": 0, "hold": False}
+
+    @session.on("user_input_transcribed")
+    def _on_transcript(ev) -> None:
+        if getattr(ev, "is_final", False):
+            away["hold"] = bool(HOLD.search((ev.transcript or "").lower()))
 
     @session.on("user_state_changed")
     def _on_user_state(ev) -> None:
         if ev.new_state == "speaking":
             away["n"] = 0
         if ev.new_state != "away" or agent.ended:
+            return
+        if away["hold"]:
+            away["hold"] = False  # their pause: say nothing; the next silence gets the check as usual
             return
         away["n"] += 1
         if away["n"] == 1:

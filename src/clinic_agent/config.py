@@ -43,7 +43,7 @@ MIN_NOTICE_MINUTES = 120  # no bookings that start within 2 hours
 CHANGE_CUTOFF_HOURS = 24
 # What the caller is told when a request goes to the team (there is no live transfer). Said once per call.
 CALLBACK_WINDOW = "within 24 to 48 hours"
-REFILL_WINDOW = "within two business days"  # what the caller is told after a refill request (also in the knowledge base)
+REFILL_WINDOW = CALLBACK_WINDOW  # refills get the same window as every other request (real-call row #28)
 BOOKING_HORIZON_DAYS = 14
 PART_OF_DAY = {"morning": (8, 12), "afternoon": (12, 17), "evening": (17, 24), "any": (0, 24)}
 MAX_SLOTS_RETURNED = 3

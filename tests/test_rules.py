@@ -212,6 +212,10 @@ def test_handoff_asks_for_what_the_team_needs_first(tmp_path):
     q = asyncio.run(desk.handoff("c", "medical question", "Ana asks if ibuprofen is ok with her medicine",
                                  ctx={"caller_said": []}))
     assert q["status"] == "queued"  # not a refill: nothing extra to ask
+    desk, store = _desk(tmp_path / "c")
+    r = asyncio.run(desk.handoff("c", "refill request", "Caller (no name given): refill, line too unclear",
+                                 ctx={"caller_said": [], "unclear_streak": 3}))
+    assert r["status"] == "queued"  # an unclear line: don't hold the task for a pharmacy nobody can hear
 
 
 def test_small_talk_doesnt_use_up_the_insurance_ask():
@@ -238,3 +242,57 @@ def test_plain_yes_only_when_the_classifier_cant_answer():
     for other in ["Yes but make it 2 pm", "Yes, is that with Dr. Carter?", "Wait, no", "Mm-hmm", "Actually Tuesday",
                   "Okay"]:
         assert not plain_yes(other), other
+
+
+def test_closed_clinic_promises_the_reopening_not_the_window(tmp_path, monkeypatch):
+    desk, store = _desk(tmp_path)
+    monkeypatch.setattr(timeutil, "now", lambda: datetime(2026, 12, 19, 13, 0, tzinfo=TZ))  # Saturday after closing
+    r = asyncio.run(desk.handoff("c", "records request", "Liam: records", ctx={"caller_said": []}))
+    assert "when the clinic reopens, Monday the 21st of December at 9 am" in r["message"]
+    assert "24 to 48" not in r["message"]
+
+
+def test_garble_never_ends_the_call():
+    """Row #73: a garbled reply to "anything else?" isn't a goodbye; code refuses end_call until a clear turn (or a
+    third unclear one in a row)."""
+    from clinic_agent.agent import Receptionist as Voice
+    agent = Voice(clinic=None, context="")
+    asyncio.run(agent.check_turn("no that's uh mm", confidence=0.3, unsure_words=[]))
+    assert "Not ended" in asyncio.run(agent.end_call(None)) and not agent.ended
+    asyncio.run(agent.check_turn("no, that's all, bye", confidence=0.95, unsure_words=[]))
+    asyncio.run(agent.end_call(None))
+    assert agent.ended
+
+
+
+def test_callers_from_other_offices_are_never_looked_up(tmp_path):
+    from clinic_agent.service import THIRD_PARTY
+    for said in ["Hi, I'm calling from Riverside Neurology about a mutual patient",
+                 "This is Joel with Radiology Associates, returning a call",
+                 "I need to confirm if a patient has been seen", "Can you verify this patient is yours?"]:
+        assert THIRD_PARTY.search(said.lower()), said
+    for said in ["I need to book an appointment", "Can you send my refill to the pharmacy on Elm",
+                 "I'm a patient of Dr. Mehta"]:
+        assert not THIRD_PARTY.search(said.lower()), said
+    desk, store = _desk(tmp_path)
+    r = asyncio.run(desk.find_patient("c", "Maria Garcia", "1980-02-02", ctx={
+        "caller_said": ["Hi, this is Liz from Bayside Surgery, calling about a mutual patient, Maria Garcia, born "
+                        "February 2nd 1980"]}))
+    assert r["status"] == "third_party"
+
+
+def test_a_caller_asking_for_a_moment_is_left_alone():
+    from clinic_agent.agent import HOLD
+    assert HOLD.search("one second, let me find my insurance card")
+    assert HOLD.search("hold on")
+    assert not HOLD.search("i'd like the second one")
+
+
+def test_pushing_on_timing_after_a_handoff_gets_a_note():
+    from clinic_agent.agent import Receptionist as Voice
+    agent = Voice(clinic=None, context="")
+    assert not asyncio.run(agent.check_turn("That's too late, I need someone today.")).notes  # nothing handed over yet
+    agent._handed = True
+    notes = asyncio.run(agent.check_turn("That's too late, I need someone today. Why can't you transfer me?")).notes
+    assert notes and "soon" in notes[0]
+    assert not asyncio.run(agent.check_turn("No, that's everything, thanks.")).notes

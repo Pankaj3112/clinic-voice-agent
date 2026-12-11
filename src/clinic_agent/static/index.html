@@ -279,6 +279,10 @@ function describe(a) {
     case 'request_refill:not_said': return ['guard', 'Stopped a guessed medicine', 'code check', 'guard', esc(r.message)];
     case 'search_knowledge_base:found': return ['info', `Looked up <span class="t2">· “${esc(g.question)}”</span>`, 'knowledge base', '', esc(r.answer)];
     case 'search_knowledge_base:error': return ['bad', 'Lookup failed', '', '', 'Nora says she can\'t check right now, never that the clinic doesn\'t know.'];
+    case 'note:context': return ['info', `Context sent every turn <span class="t2">· ~${(g.prompt + g.variables + g.tools).toLocaleString()} tokens</span>`, 'context', '', `Prompt (how to talk, which tool does what): ~${g.prompt} tokens.<br>This call's variables (calendar, clinic directory, doctors): ~${g.variables}.<br>${g.n_tools} tool definitions (each workflow's steps live in its tool): ~${g.tools}.<br>The knowledge base isn't in here: it's read by a separate small model only when a question needs it.`];
+    case 'note:unclear': return ['guard', 'Note to the model <span class="t2">· unclear audio</span>', 'context', 'guard', `Code added this to the conversation (and kept it there): “${esc(g.text)}”`];
+    case 'note:not_done': return ['guard', 'Note to the model <span class="t2">· not done yet</span>', 'context', 'guard', `Code added this before the model's reply, every turn until the action goes through: “${esc(g.text)}”`];
+    case 'note:pushback': return ['guard', 'Note to the model <span class="t2">· caller pushing on timing</span>', 'context', 'guard', `The request is already with the team, so code reminded the model before it replied: “${esc(g.text)}”`];
     case 'search_knowledge_base:not_found': return ['guard', `Not in the clinic's info <span class="t2">· “${esc(g.question)}”</span>`, 'didn\'t guess', 'guard', 'The knowledge base doesn\'t say, so Nora won\'t confirm or deny it.'];
   }
   if (WRITES.has(a.tool) && st === 'not_confirmed') {
@@ -302,7 +306,7 @@ function renderSteps(data) {
     const [dot, title, note, nc, more] = describe(a);
     const raw = esc(JSON.stringify({ tool: a.tool, args: Object.fromEntries(Object.entries(a.args || {}).filter(([k]) => !['confirmation', 'classifier'].includes(k))), result: a.result, ms: a.ms }, null, 2));
     const clock = start ? (s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`)(Math.max(0, Math.round(a.at - start))) : '';
-    return `<li class="step"><details data-id="${a.id}"${openSteps.has(String(a.id)) ? ' open' : ''}><summary><span class="clock">${clock}</span><span class="dot ${dot}"></span><span class="title">${title}</span>${note ? `<span class="note ${nc}">${note}</span>` : ''}<span class="ms">${a.ms != null ? (a.ms >= 1000 ? (a.ms / 1000).toFixed(1) + ' s' : a.ms + ' ms') : ''}</span><span class="chev">›</span></summary>
+    return `<li class="step"><details data-id="${a.id}"${openSteps.has(String(a.id)) ? ' open' : ''}><summary><span class="clock">${clock}</span><span class="dot ${dot}"></span><span class="title">${title}</span>${note ? `<span class="note ${nc}">${note}</span>` : ''}<span class="ms">${a.ms != null && a.tool !== 'note' ? (a.ms >= 1000 ? (a.ms / 1000).toFixed(1) + ' s' : a.ms + ' ms') : ''}</span><span class="chev">›</span></summary>
       <div class="more">${more || ''}<pre>${raw}</pre></div></details></li>`;
   }).join('');
   const el = $('steps');

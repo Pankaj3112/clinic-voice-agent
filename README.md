@@ -5,7 +5,8 @@ moves or cancels appointments in the clinic's EHR over FHIR R4. It registers new
 takes refill requests, answers questions about the clinic from a knowledge base, and passes everything else to the
 clinic team as a callback task. **Fake patients only**, on a local HAPI FHIR server.
 
-How each of the real-call scenarios is handled, and where each rule lives: [SCENARIOS.md](SCENARIOS.md).
+How each of the real-call scenarios is handled, and where each rule lives: [SCENARIOS.md](SCENARIOS.md). All 80
+rows of the list, mapped to where they'd be handled (and what isn't built): [COVERAGE.md](COVERAGE.md).
 
 ## How it works
 
@@ -42,6 +43,8 @@ Dashboard (/): live call, the doctors' calendars from FHIR, the tool log, handof
 | An appointment less than 24 hours away can't be moved or cancelled by phone: it becomes a task | `service._changeable` |
 | Controlled medicines are never renewed by phone (exact list, no fuzzy look-alikes) | `service.request_refill`, `config.NO_PHONE_REFILLS` |
 | Every phone or fax number the caller gave must be in the task for the team | `service.handoff` |
+| A caller from another office or organisation is never looked up, so nothing about a patient is confirmed to them | `service.find_patient` (`THIRD_PARTY`) |
+| Garble is never a goodbye: `end_call` is refused right after an unclear turn | `agent.end_call` |
 | The callback window is said once per call; the same request again updates the task; there is no live transfer | `service.handoff` |
 | A red flag on any caller turn (patterns, then a classifier that clears denials and history): urgent task, code speaks the emergency line, the call ends | `agent.check_turn`, `safety.py` |
 | A caller turn speech-to-text wasn't sure about can't be recorded as a name, medicine, pharmacy or number | `agent.stt_node`, `agent.check_turn` |
@@ -54,7 +57,8 @@ docker compose up -d                                   # HAPI FHIR on :8080
 uv run python scripts/seed.py --reset                  # fake clinic: 3 doctors, 14 days of slots, 18 patients
 uv run uvicorn clinic_agent.api:app --port 8791        # Clinic API + dashboard on http://127.0.0.1:8791
 uv run python -m clinic_agent.agent dev                # voice worker (needs LiveKit + Deepgram keys)
-LABEL=v6 scripts/eval_vertex.sh                        # simulated callers, 36 scenarios x 3 runs, clinic clock pinned
+LABEL=v9 scripts/eval_vertex.sh                        # simulated callers, 39 scenarios x 3 runs, clinic clock pinned
+uv run python evals/kb_eval.py                         # the knowledge base alone: 30 questions, found / not found / no price
 ```
 
 Secrets are read from `~/.config/clinic-voice-agent/.env` (LiveKit, Deepgram, OpenRouter). Never commit them.

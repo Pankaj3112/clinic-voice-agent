@@ -106,6 +106,14 @@ async def add_transcript(call_id: str, body: dict) -> dict:
     return {"ok": True}
 
 
+@app.post("/api/calls/{call_id}/note")
+async def add_note(call_id: str, body: dict) -> dict:
+    """What code put in the model's context (a per-turn note, or the context size at call start): shown in the
+    dashboard's log so you can see what the model saw, not only what it did."""
+    store.audit(call_id, "note", {k: v for k, v in body.items() if k != "kind"}, {"status": body.get("kind", "note")}, 0)
+    return {"ok": True}
+
+
 # ---- dashboard data ---------------------------------------------------------------------------
 _names: dict | None = None
 

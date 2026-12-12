@@ -319,6 +319,7 @@ async def create_session(req: Request) -> dict:
     at = _admit(req.client.host if req.client else "")  # behind a proxy, uvicorn --proxy-headers sets the client
     room = "clinic-" + secrets.token_hex(4)
     _rooms[room] = at
+    store.set_state(room, "caller_ip", req.client.host if req.client else "")  # who tried the demo, for the owner
     token = (
         lkapi.AccessToken()
         .with_identity("caller-" + secrets.token_hex(3))

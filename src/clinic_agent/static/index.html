@@ -3,234 +3,416 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nora · Clinic Receptionist</title>
+<meta name="referrer" content="no-referrer">
+<title>Talk to Nora · Lakeside Family Clinic</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root {
-  color-scheme: light;
-  --cobalt: #1340b0; --cobalt-ink: #0d1f5c;
-  --cream: #efe3cb; --paper: #f7efdf;
-  --line: rgba(19, 64, 176, .16); --line-strong: rgba(19, 64, 176, .32);
-  --ink: #0d1f5c; --muted: #6a74a0; --brick: #b4432f; --amber: #b07114; --green: #2f8f5b;
-  --sans: "Instrument Sans", system-ui, -apple-system, Segoe UI, sans-serif;
-  --serif: "Instrument Serif", Georgia, serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --ink:#162d48; --muted:#566c82; --blue:#145bcd; --line:#dfe7ef; --wash:#f1f6fd;
+  --green:#08785e; --red:#b53242; --amber:#915410;
 }
-* { box-sizing: border-box; }
-html, body { margin: 0; }
-body { background: var(--cream); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
-body::before { content: ""; position: fixed; inset: 0; background: var(--grain); opacity: .16; pointer-events: none; mix-blend-mode: multiply; }
-button { font: inherit; }
+* { box-sizing:border-box }
+[hidden], :empty:is(#error,#sync,#changes,#tasks,#steps,#transcript) { display:none!important }
+body { margin:0; background:#f6f9fc; color:var(--ink); font:15px/1.5 "Instrument Sans",Arial,sans-serif; -webkit-font-smoothing:antialiased }
+button,a,summary { font:inherit; cursor:pointer; color:inherit; -webkit-tap-highlight-color:transparent }
+button,a { display:inline-flex; align-items:center; justify-content:center; gap:8px; background:none; border:none; padding:0; text-decoration:none; font-weight:600 }
+button:hover,a:hover,summary:hover { color:var(--blue) }
+button:disabled { cursor:wait; opacity:.7 }
+:focus-visible { outline:3px solid #3892fb; outline-offset:3px }
+summary { list-style:none }
+summary::-webkit-details-marker { display:none }
+svg.icon { display:block; flex:none; width:20px; height:20px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round }
+h1,h2,p,ol { margin:0 }
+h2 { font-size:21px; line-height:1.3; letter-spacing:-.035em; font-weight:650 }
+.wrap { width:min(1144px, 92%); margin:auto }
+header { background:#fff; border-bottom:1px solid var(--line) }
+.row,nav,.brand,.controls,.action,.tag { display:flex; align-items:center }
+.row { justify-content:space-between; gap:12px }
+nav { height:76px; gap:18px; font-size:14px }
+.brand { gap:11px; font-size:19px; font-weight:700; letter-spacing:-.035em }
+.brand svg { width:35px; height:35px }
+nav a { margin-left:auto; gap:7px }
+nav a .icon:last-child { width:15px; color:var(--muted) }
+.demo { font-weight:600; color:#4c6279; font-size:12px; border-radius:6px; padding:3px 9px; background:#eef3f8 }
+main { padding:30px 0 48px }
+.hero { position:relative; isolation:isolate; background:#e8f3ff; border-radius:22px; padding:36px 42px 38px; overflow:hidden; box-shadow:inset 0 0 0 1px #24446e0a }
+.landscape { position:absolute; height:100%; width:72%; right:0; bottom:0; z-index:-1; mask-image:linear-gradient(to right, transparent, black 39%) }
+h1 { font-size:clamp(42px,4vw,56px); line-height:1.1; letter-spacing:-.04em; font-weight:650 }
+.hero p { font-size:18px; margin:8px 0 25px; color:#38516b; letter-spacing:-.012em }
+.controls { gap:18px; flex-wrap:wrap }
+.primary { background:var(--blue); color:white; min-height:50px; border-radius:12px; padding:0 26px; font-size:17px; gap:10px; box-shadow:0 3px 6px #103c7826,inset 0 1px 0 #ffffff40 }
+.primary:hover { color:white; background:#104eaf }
+#end { background:#c33144 }
+#end:hover { background:#a22737 }
+#end svg { transform:rotate(135deg) }
+.muted,.hint,.tag,.latency,.clock,.secondary { color:var(--muted); font-size:14px }
+.hint,.tag,.secondary { display:inline-flex; align-items:center; gap:6px }
+.hint svg.icon,.secondary svg.icon { width:17px; height:17px }
+.notice { margin-top:12px; padding:11px 15px; background:#ffedee; color:#972c38; border-radius:10px }
+.layout { display:grid; grid-template-columns: minmax(0, .94fr) minmax(0,1.12fr); gap:24px; margin-top:24px; align-items:start }
+.card,dialog { background:white; border:1px solid var(--line); border-radius:18px; box-shadow:0 3px 7px #16344d04,0 1px 2px #16344d04 }
+.card { padding:25px 26px; min-width:0; overflow-wrap:anywhere }
+.sub { color:var(--muted); margin-top:5px }
+#callers { margin-top:20px }
+.caller { border:1px solid transparent; border-bottom-color:var(--line) }
+.caller:last-child, .caller:has(+ [hidden]) { border-bottom-color:transparent }
+.caller[open]:not([hidden]) { background:var(--wash); border:1px solid #a7caf8; border-radius:12px }
+.caller:has(+ [open]) { border-bottom-color:transparent }
+.caller summary { display:flex; align-items:center; gap:12px; padding:14px 13px; font-weight:600; font-size:16px; letter-spacing:-.015em }
+.caller[open] summary { color:#144fae; padding-bottom:6px }
+.tile { width:34px; height:34px; border-radius:10px; flex:none; display:grid; place-items:center; background:#e3efff; color:var(--blue) }
+.teal { color:#087766; background:#def5ef }
+.purple { color:#7550be; background:#f0ebfc }
+.orange { color:#b05d18; background:#fff0dc }
+.caller[open] .tile { color:white; background:var(--blue) }
+.chevron { margin-left:auto; color:var(--muted); flex:none }
+.chevron svg.icon { width:17px; height:17px }
+[open]>summary .chevron { transform:rotate(180deg); color:var(--blue) }
+.prompt { padding:0 24px 17px 59px; line-height:1.55; color:#2a435f; font-size:16px }
+.quickStart { display:none; color:var(--blue); margin-top:8px; font-size:15px; min-height:36px }
+.away:not(.inCall) .quickStart { display:flex }
+.prompt small { display:block; margin-top:6px; color:var(--muted); font-size:14px }
+#more { color:var(--blue); gap:6px; font-size:14px; width:100%; min-height:42px; padding-top:9px; border-top:1px solid var(--line) }
+#more svg.icon { width:16px }
+#activity { align-self:stretch; display:flex; flex-direction:column }
+.tag { background:#f2f5f8; border-radius:20px; font-weight:500; font-size:13px; padding:4px 11px; white-space:nowrap }
+.tag:before { content:""; width:7px; height:7px; border-radius:50%; background:#8496ab }
+.live .tag { background:#e2f7ef; color:var(--green) }
+.live .tag:before { background:#0e9e76 }
+.empty { display:grid; place-items:center; align-content:center; flex:auto; padding:32px 0; text-align:center; gap:6px; color:var(--muted) }
+.empty b { font-size:18px; font-weight:600; color:var(--ink); letter-spacing:-.025em }
+.empty p { max-width:330px; text-wrap:balance }
+.wave { display:flex; align-items:center; gap:4px; height:72px; margin-bottom:9px; mask-image:linear-gradient(90deg,transparent,black 38%,black 62%,transparent) }
+.wave i { width:4px; background:#6298ed; border-radius:4px }
+.calendarLink { border-top:1px solid var(--line); padding-top:19px; margin-top:8px; width:100%; color:var(--blue); gap:10px }
+.calendarLink svg:last-child { margin-left:auto }
+footer { margin-top:20px; text-align:center; color:var(--muted); font-size:13px }
+footer svg.icon { display:inline; width:16px; vertical-align:middle; margin-right:4px }
 
-/* top bar */
-.top { display: flex; align-items: center; justify-content: space-between; max-width: 1200px; margin: 0 auto; padding: 22px 28px 6px; position: relative; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 500; }
-.mark { width: 24px; height: 24px; border-radius: 7px; background: var(--cobalt); display: grid; place-items: center; }
-.mark svg { width: 14px; height: 14px; }
-.demo { font-size: 12.5px; color: var(--muted); }
+/* Keep call controls within reach while reading long transcripts and tool results. */
+.inCall .hero { position:sticky; top:8px; z-index:2; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:22px 28px; box-shadow:0 2px 7px #16344d12 }
+.inCall :is(.intro,#hint),body:not(.inCall) #status { display:none }
+.inCall .landscape { width:42%; opacity:.28; mask-image:linear-gradient(to right, transparent, black 60%) }
+.inCall .primary { min-height:44px; font-size:15px; padding:0 18px }
+#status { display:flex; align-items:center; gap:14px }
+#status strong { font-size:21px; letter-spacing:-.025em }
+#timer { font-variant-numeric:tabular-nums; color:#405e7e }
+#status .wave { gap:3px; height:40px; mask-image:none; margin:0 }
+#status .wave i { width:3px; background:var(--blue) }
+@media (prefers-reduced-motion:no-preference) {
+  .talking i { animation:talk .55s infinite alternate }
+  @keyframes talk { to { transform:scaleY(.3) } }
+}
+#mute,#enableAudio { border:1px solid #c3d4e7; padding:0 14px; min-height:44px; border-radius:11px; background:#fff }
+#mute[aria-pressed=true] { color:var(--red) }
+.inCall .layout { align-items:start }
+body:not(.inCall) #activity { position:sticky; top:16px; height:100%; max-height:490px }
+#more[aria-expanded=true] svg { transform:rotate(180deg) }
+.inCall #callers { margin:0 0 20px }
+.inCall #activity { align-self:start }
+.inCall #empty { padding:40px 0 }
+.inCall #empty .wave { display:none }
+#transcript { max-height:47vh; overflow:auto; padding-right:8px; margin-top:16px; scrollbar-width:thin }
+.msg { margin-bottom:17px }
+.msg b { display:block; font-weight:600; font-size:14px; color:var(--blue); margin-bottom:2px }
+.msg.user b { color:var(--green) }
+.msg small { margin-left:10px; color:var(--muted); font-weight:400 }
+#steps { list-style:none; padding:0; margin:14px 0 12px }
+#steps li { position:relative }
+#steps li:not(:last-child):before { content:""; position:absolute; left:12px; top:31px; bottom:-18px; width:1px; background:var(--line) }
+.action { gap:11px; padding:13px 0; align-items:start }
+.marker { position:relative; display:grid; place-items:center; background:#e1edff; color:var(--blue); border-radius:50%; width:25px; height:25px; flex:none }
+.marker svg.icon { width:15px; height:15px; stroke-width:2.3 }
+.ok,.change { color:var(--green); background:#e5f7f0 }
+.guard,.partial { color:var(--amber); background:#fff3e0 }
+.bad,.urgent { color:var(--red); background:#ffefef }
+.title { display:block; flex:1; min-width:0; font-weight:500 }
+.title b,.result b { font-weight:600 }
+.t2 { display:block; color:var(--muted); font-size:14px; font-weight:400 }
+.latency,.clock { font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; line-height:23px }
+.action .chevron { margin:4px 0 0 }
+.more { margin:0 0 12px 36px; font-size:14px; color:var(--muted) }
+.quote { border-left:2px solid #abbdd2; padding-left:10px; margin:10px 0 }
+.quote small { display:block }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:14px; border-radius:10px; color:#264561; background:#f2f6fa; font:12px/1.55 ui-monospace,monospace }
+.result { margin-top:16px; padding:14px 17px; border-radius:12px }
+.result .title { display:flex; gap:8px; align-items:center; font-weight:600; font-size:14px }
+.times { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:5px; font-size:17px }
+.times del { color:#536c68 }
+.result p { margin-top:5px; font-size:14px }
+.task { background:var(--wash) }
+#tasks { border-top:1px solid var(--line); padding-top:16px; margin:6px 0 14px }
+#tasks h2 { font-size:17px }
+#tasks .result { margin-top:10px }
 
-/* layout */
-main { position: relative; max-width: 1200px; margin: 0 auto; padding: 18px 28px 40px; display: grid; grid-template-columns: 380px 1fr; gap: 40px; align-items: start; }
-@media (max-width: 900px) { main { grid-template-columns: 1fr; gap: 28px; padding: 12px 16px 32px; } .top { padding: 16px 16px 4px; } }
-
-/* call card */
-.call { position: sticky; top: 20px; background: var(--cobalt); color: var(--paper); border-radius: 24px; padding: 26px 22px 22px; overflow: hidden; }
-.call::after { content: ""; position: absolute; inset: 0; background: var(--grain); opacity: .3; mix-blend-mode: soft-light; pointer-events: none; }
-.call > * { position: relative; z-index: 1; }
-.stage { display: grid; place-items: center; text-align: center; }
-.orb { position: relative; width: 180px; height: 180px; display: grid; place-items: center; }
-.ring { position: absolute; border-radius: 50%; border: 2px dotted rgba(239, 227, 203, .5); animation: spin 40s linear infinite; }
-.ring:nth-child(1) { inset: 0; opacity: .45; }
-.ring:nth-child(2) { inset: 18px; animation-direction: reverse; animation-duration: 30s; opacity: .65; }
-.ring:nth-child(3) { inset: 36px; border-style: dashed; animation-duration: 22s; opacity: .8; }
-.core { width: 78px; height: 78px; border-radius: 50%; background: var(--paper); color: var(--cobalt); display: grid; place-items: center; }
-.core svg { width: 28px; height: 28px; }
-.orb.listening .core { animation: breathe 2.4s ease-in-out infinite; }
-.orb.thinking .ring { animation-duration: 5s; }
-.orb.speaking .core { animation: talk .45s ease-in-out infinite alternate; }
-.orb.idle .ring { animation-play-state: paused; }
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes breathe { 50% { transform: scale(1.06); } }
-@keyframes talk { to { transform: scale(1.12); } }
-.state { margin-top: 14px; font-family: var(--serif); font-size: 28px; line-height: 1.1; }
-.sub { margin-top: 4px; font-size: 13px; opacity: .72; min-height: 20px; font-variant-numeric: tabular-nums; }
-.btn { margin-top: 18px; padding: 11px 26px; border-radius: 999px; border: 0; cursor: pointer; font-weight: 500; background: var(--paper); color: var(--cobalt); }
-.btn:hover:not(:disabled) { background: #fff8ea; }
-.btn:disabled { opacity: .6; cursor: default; }
-.btn.end { background: var(--brick); color: #fff; }
-.convo { margin-top: 22px; background: var(--paper); color: var(--ink); border-radius: 16px; padding: 12px; max-height: 38vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
-.convo:empty { display: none; }
-.msg { max-width: 88%; padding: 7px 11px; border-radius: 12px; font-size: 13.5px; line-height: 1.45; }
-.msg.agent { align-self: flex-start; background: var(--cream); border-bottom-left-radius: 4px; }
-.msg.user { align-self: flex-end; background: var(--cobalt); color: var(--paper); border-bottom-right-radius: 4px; }
-.lat { display: block; font: 10.5px var(--mono); opacity: .55; margin-top: 2px; }
-.hint { margin-top: 16px; text-align: center; font-size: 12.5px; opacity: .7; }
-
-/* activity */
-.activity h1 { margin: 6px 0 4px; font-family: var(--serif); font-weight: 400; font-size: 40px; line-height: 1.05; letter-spacing: -.01em; }
-.lede { color: var(--muted); margin: 0 0 26px; max-width: 520px; }
-.change { background: var(--paper); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; margin-bottom: 26px; animation: pop .5s ease-out; }
-.change:empty { display: none; }
-@keyframes pop { from { transform: translateY(6px); opacity: 0; } }
-.change .label { font-size: 12px; color: var(--muted); }
-.change .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 19px; }
-.change .row .kind { font-size: 12px; color: var(--muted); width: 72px; }
-.change .old { color: var(--muted); text-decoration: line-through; text-decoration-color: rgba(180, 67, 47, .6); }
-.change .arrow { color: var(--muted); }
-.change .new { color: var(--cobalt); font-weight: 600; }
-.change .doc { font-size: 13px; color: var(--muted); }
-
-.steps { list-style: none; margin: 0; padding: 0; }
-.clock { font: 12px var(--mono); color: var(--muted); width: 38px; flex: none; font-variant-numeric: tabular-nums; }
-.title b { font-weight: 600; }
-.title .t2 { color: var(--muted); }
-.title .arr { color: var(--muted); margin: 0 4px; }
-.title .was { color: var(--muted); text-decoration: line-through; text-decoration-color: rgba(180, 67, 47, .6); }
-.chips { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 4px; vertical-align: 1px; }
-.chips span { font-size: 12.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--cobalt-ink); }
-.ms { font: 11.5px var(--mono); color: var(--muted); width: 58px; text-align: right; flex: none; }
-.sum-title { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.sum-title .label { font-size: 12px; color: var(--muted); }
-.stats { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-.stats b { color: var(--ink); font-size: 18px; font-weight: 600; margin-right: 4px; }
-.stats .amber b { color: var(--amber); } .stats .red b { color: var(--brick); }
-.nochange { font-size: 15px; color: var(--muted); margin-top: 4px; }
-.steps:empty::before { content: "Start a call. Each step Nora takes shows up here."; color: var(--muted); }
-.step { border-top: 1px solid var(--line); }
-.step:last-child { border-bottom: 1px solid var(--line); }
-.step summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 11px 2px; }
-.step summary::-webkit-details-marker { display: none; }
-.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-.dot.ok { background: var(--cobalt); } .dot.guard { background: var(--amber); } .dot.bad { background: var(--brick); } .dot.info { background: transparent; border: 1.5px solid var(--line-strong); }
-.title { flex: 1; min-width: 0; }
-.note { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
-.note.guard { color: var(--amber); } .note.ok { color: var(--cobalt); }
-.chev { color: var(--muted); font-size: 12px; transition: transform .2s; }
-details[open] .chev { transform: rotate(90deg); }
-.more { padding: 0 2px 14px 71px; font-size: 13.5px; color: var(--muted); }
-.more b { color: var(--ink); font-weight: 500; }
-.quote { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--line-strong); color: var(--ink); }
-.quote small { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; }
-pre { margin: 10px 0 0; padding: 8px 10px; background: var(--paper); border-radius: 8px; font: 11.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--cobalt-ink); }
-
-.callers { margin-top: 22px; font-size: 13.5px; }
-.callers summary { cursor: pointer; color: var(--cobalt); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
-.callers ul { margin: 12px 0 0; padding-left: 18px; line-height: 1.55; }
-.callers li { margin-bottom: 6px; }
-.callers .row { opacity: .6; font-size: 12px; }
-.footer-links { display: flex; gap: 18px; margin-top: 26px; flex-wrap: wrap; }
-.link { background: none; border: 0; padding: 0; color: var(--cobalt); cursor: pointer; font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
-
-.inbox { margin-top: 26px; }
-.inbox:empty { display: none; }
-.task { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-top: 8px; font-size: 13.5px; }
-.task .k { font-size: 11.5px; color: var(--cobalt); font-weight: 600; }
-.task .k.emergency { color: var(--brick); }
-.task .s { color: var(--muted); }
-
-/* calendar (on demand): a day view, doctors as columns */
-.calbox { margin-top: 18px; background: var(--paper); border: 1px solid var(--line); border-radius: 20px; padding: 18px 18px 14px; }
-.calbox[hidden] { display: none; }
-.calhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.calhead h2 { margin: 0; font-family: var(--serif); font-weight: 400; font-size: 26px; }
-.days { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 14px; scrollbar-width: none; }
-.day { flex: none; min-width: 54px; padding: 6px 8px 7px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; text-align: center; line-height: 1.15; position: relative; }
-.day small { display: block; font-size: 11px; color: var(--muted); }
-.day b { font-size: 16px; font-weight: 600; }
-.day:hover { border-color: var(--line-strong); }
-.day.on { background: var(--cobalt); border-color: var(--cobalt); color: var(--paper); }
-.day.on small { color: rgba(247, 239, 223, .75); }
-.day.changed::after { content: ""; position: absolute; top: 5px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
-.grid { display: grid; column-gap: 8px; }
-.grid .doc { font-size: 13px; font-weight: 600; padding: 0 4px 8px; display: flex; justify-content: space-between; align-items: baseline; }
-.grid .doc span { font-weight: 400; font-size: 11.5px; color: var(--muted); }
-.grid .t { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; padding-right: 2px; transform: translateY(-7px); }
-.grid .t.half { visibility: hidden; }
-.slot { height: 34px; border-top: 1px solid var(--line); padding: 3px 0; }
-.slot.hour { border-top-color: var(--line-strong); }
-.blk { height: 100%; border-radius: 8px; padding: 0 9px; display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.blk .ty { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
-.blk.busy { background: rgba(19, 64, 176, .1); color: var(--cobalt-ink); border-left: 3px solid rgba(19, 64, 176, .45); }
-.blk.mine { background: var(--cobalt); color: var(--paper); font-weight: 600; }
-.blk.mine .ty { color: rgba(247, 239, 223, .8); font-weight: 400; }
-.blk.freed { border: 1.5px dashed rgba(180, 67, 47, .6); color: var(--brick); }
-.blk.free { color: transparent; }
-.slot:hover .blk.free { color: var(--muted); background: rgba(19, 64, 176, .04); }
-.lunch { grid-column: 2 / -1; height: 26px; margin: 4px 0; border-radius: 8px; display: grid; place-items: center; font-size: 11.5px; color: var(--muted); background: repeating-linear-gradient(135deg, rgba(19, 64, 176, .05) 0 6px, transparent 6px 12px); }
-.blk.flash { animation: flash 1.6s ease-out; }
-@keyframes flash { 0% { box-shadow: 0 0 0 0 rgba(19, 64, 176, .55); } 100% { box-shadow: 0 0 0 9px rgba(19, 64, 176, 0); } }
-.closed { padding: 30px 0; text-align: center; color: var(--muted); }
+/* Clinic calendar */
+dialog { color:var(--ink); width:min(820px,96%); padding:24px; max-height:90dvh }
+dialog>.row { position:sticky; top:-24px; z-index:1; background:white; margin:-24px -24px 0; padding:16px 24px 10px }
+dialog::backdrop { background:#112a4670 }
+#close { width:38px; height:38px; border-radius:50%; background:var(--wash) }
+#days { display:flex; gap:6px; padding:8px 3px 12px; margin:12px 0; overflow:auto }
+#days button { flex:1; min-width:48px; flex-direction:column; gap:0; border-radius:9px; font-size:14px; padding:7px; background:var(--wash) }
+#days .changed { box-shadow:inset 0 -3px var(--green) }
+#days .on { color:white; background:var(--blue) }
+#grid { display:grid; gap:4px; font-size:13px; margin-top:16px; text-align:center; overflow-wrap:anywhere }
+#grid>* { display:grid; place-items:center; padding:7px 2px; border-radius:6px }
+#grid b { background:#fff; position:sticky; top:40px }
+#grid small { color:var(--muted); font-weight:400 }
+.free { color:#527168; background:#f1f8f6 }
+.busy { background:#e0e9f3 }
+.mine { background:var(--blue); color:white }
+.freed { border:1px dashed var(--green); color:var(--green) }
+@media (max-width:940px) {
+  .layout { gap:16px; grid-template-columns:1fr 1fr }
+  .card { padding:20px }
+  .hero { padding:30px }
+  .landscape { width:64% }
+  .controls { gap:10px }
+  .prompt { padding-left:14px; padding-right:14px }
+}
+@media (max-width:760px) {
+  .wrap { width:calc(100% - 32px) }
+  nav { height:62px; gap:9px }
+  .brand { font-size:16px; gap:7px }
+  .brand svg { width:28px; height:28px }
+  nav a { padding:10px 0 10px 5px; gap:4px }
+  nav a .icon:last-child,nav a span { display:none }
+  .demo { font-size:11px; padding:3px 7px }
+  main { padding:16px 0 28px }
+  .hero { padding:22px 20px 104px; border-radius:17px }
+  .landscape { width:100%; height:138px; mask-image:linear-gradient(transparent, black 46%) }
+  h1 { font-size:37px }
+  .hero p { font-size:16px; margin:5px 0 17px }
+  .primary { font-size:16px; min-height:46px; padding:0 20px }
+  .hint { font-size:12px; gap:4px; color:#36516a }
+  .layout { margin-top:16px; grid-template-columns:minmax(0,1fr) }
+  .card { padding:20px 17px; border-radius:16px }
+  h2 { font-size:20px }
+  #callers { margin-top:16px }
+  .caller summary { font-size:15px; padding:12px 10px; gap:10px }
+  .prompt { padding:3px 12px 14px; font-size:15px }
+  .sub { font-size:14px }
+  .empty { padding:26px 0 36px }
+  .inCall .hero { padding:14px 16px; flex-wrap:wrap; top:4px }
+  .inCall .landscape { display:none }
+  .inCall .controls,#status { width:100% }
+  #status { gap:10px }
+  #status strong { font-size:18px }
+  #status .wave { height:30px }
+  #timer { margin-left:auto; font-size:14px }
+  .inCall .controls button { flex:1 }
+  .inCall #callers { margin-bottom:15px }
+  #transcript { max-height:24vh }
+  .msg { margin-bottom:12px }
+  .action { gap:8px }
+  .latency { display:none }
+  .times { gap:6px; font-size:14px }
+  .result { padding:12px }
+  dialog { padding:14px }
+  #grid { font-size:12px }
+  dialog>.row { margin:-14px -14px 0; top:-14px; padding:10px 14px }
+  #grid b { top:44px }
+}
+@media (max-width:370px) {
+  .demo,.hint { display:none }
+  .inCall .primary,#mute { padding:0 10px }
+}
 </style>
 </head>
 <body>
-<div class="top">
-  <div class="brand">
-    <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#f7efdf" stroke-width="2.6" stroke-linecap="round"><path d="M4 12h3l2-6 4 12 2-6h5"/></svg></span>
-    Lakeside Family Clinic
-  </div>
-  <span class="demo">Demo · fake patients</span>
-</div>
-
-<main>
-  <aside class="call">
-    <div class="stage">
-      <div class="orb idle" id="orb">
-        <span class="ring"></span><span class="ring"></span><span class="ring"></span>
-        <div class="core"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
-      </div>
-      <div class="state" id="state">Call Nora</div>
-      <div class="sub" id="sub">The clinic's AI receptionist</div>
-      <button class="btn" id="startBtn">Start call</button>
-      <button class="btn end" id="endBtn" hidden>End call</button>
+<header>
+  <nav class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 36 36" aria-hidden="true">
+        <clipPath id="cross"><path d="M11 4Q11 1 14 1H22Q25 1 25 4V11H32Q35 11 35 14V22Q35 25 32 25H25V32Q25 35 22 35H14Q11 35 11 32V25H4Q1 25 1 22V14Q1 11 4 11H11Z"/></clipPath>
+        <g clip-path="url(#cross)"><path fill="#1462d7" d="M0 0H36V36H0Z"/><path fill="#36baad" stroke="#fff" stroke-width="2" d="M-2 21Q7 13 18 19T38 17V38H-2Z"/></g>
+      </svg>
+      Lakeside Family Clinic
     </div>
-    <div class="convo" id="convo" aria-live="polite"></div>
-    <div class="hint" id="hint">Try: "I'm Elena Novak, born March 14th 1990. Can I move my appointment?"</div>
-  </aside>
-
-  <section class="activity">
-    <h1><em>What</em> Nora did</h1>
-    <p class="lede">Every step she takes, in order. Click a step for the details.</p>
-    <div class="change" id="change"></div>
-    <ol class="steps" id="steps"></ol>
-    <div class="inbox" id="inbox"></div>
-    <div class="footer-links">
-      <button class="link" id="calToggle">Show the clinic calendar</button>
-      <a class="link" href="https://github.com/Pankaj3112/clinic-voice-agent" target="_blank" rel="noopener">Code and evals on GitHub</a>
+    <span class="demo">Voice demo</span>
+    <a href="https://github.com/Pankaj3112/clinic-voice-agent" target="_blank" rel="noopener noreferrer" aria-label="Code and evals on GitHub">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.1.79-.25.79-.55v-2.16c-3.23.7-3.91-1.37-3.91-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.06-.72.08-.71.08-.71 1.17.08 1.79 1.19 1.79 1.19 1.04 1.78 2.73 1.27 3.4.97.1-.75.4-1.27.74-1.56-2.58-.3-5.29-1.29-5.29-5.74 0-1.27.45-2.31 1.2-3.13-.12-.3-.52-1.48.12-3.09 0 0 .98-.31 3.19 1.2a11 11 0 0 1 5.81 0c2.22-1.51 3.19-1.2 3.19-1.2.64 1.61.24 2.79.12 3.09.75.82 1.2 1.86 1.2 3.13 0 4.46-2.72 5.44-5.31 5.73.42.36.79 1.07.79 2.16v3.19c0 .31.21.67.8.55A11.6 11.6 0 0 0 12 .7Z"/></svg>
+      <span>Code &amp; evals</span><i data-icon="external"></i>
+    </a>
+  </nav>
+</header>
+<main class="wrap">
+  <section class="hero" aria-label="Voice call">
+    <svg class="landscape" viewBox="0 0 800 245" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#cee6fd"/><stop offset=".76" stop-color="#f9fbf6"/></linearGradient>
+        <linearGradient id="water" x2="0" y2="1"><stop stop-color="#bfe4f1"/><stop offset="1" stop-color="#8ac9e2"/></linearGradient>
+        <path id="pine" d="M0 0l-6 19 3-1-7 14 5-2-9 17 6-2-9 16 6-2-9 16 17-3v10h5v-10l18 3-10-17 6 2-9-16 5 2-8-18 5 3-7-14 3 1Z"/>
+        <g id="grove"><use href="#pine" transform="translate(6 11) scale(.48)"/><use href="#pine" transform="translate(18) scale(.63)"/><use href="#pine" transform="translate(31 19) scale(.4)"/><use href="#pine" transform="translate(42 7) scale(.55)"/></g>
+        <g id="window"><path fill="#77afa9" d="M0 0h24v30H0z"/><path fill="#326b85" d="M0 0h24v5L0 24Z"/><path d="M12 0v30M0 10h24" stroke="#ecf6fa" stroke-width="2"/></g>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h800v245H0z"/>
+      <circle cx="490" cy="84" r="39" fill="#fff9dc"/>
+      <g fill="#fff" opacity=".64">
+        <path d="M200 77q7-6 32-7 22-30 52-4 29-7 44 11Z"/>
+        <path d="M576 47q8-5 37-6 23-21 46 0 19-2 29 6Z"/>
+      </g>
+      <g stroke="#52789c" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M350 60q7 0 11 6 3-6 10-7m15-17q6 0 8 5 4-5 9-5m-7 33q4 0 7 4 2-4 7-5"/></g>
+      <path fill="#bbd9ee" d="M0 144 100 97l69 15 88-30 90 46 62-18 54 10 102-52 29 6 41 29 75-57 90 23v112H0Z"/>
+      <path fill="#98c5e1" d="M0 115 135 85l80 37 90-22 54 18 18-3 76 25 73-26 31 2 89-33 45 7 60-19 67 7v105H0Z"/>
+      <path fill="#72b0ca" d="M0 135Q145 107 269 137T450 153Q520 133 582 129T800 86V186H0Z"/>
+      <path fill="#579ba9" d="M0 140Q161 131 281 151T418 179H0Z"/>
+      <g fill="#579ba9" id="far"></g>
+      <path fill="url(#water)" d="M0 178H800V245H0z"/>
+      <path fill="#64b1c9" opacity=".45" d="M464 187h318v62H630l-21-7 82-5-125-9 34-4-107-15 64-6-109-10 74-2Z"/>
+      <g stroke="#edfaff" stroke-width="2.5" stroke-linecap="round" opacity=".8">
+        <path d="M98 192h112m13 0h40m70 5h87m-40-9h67m-31 21h43m-89 0h21m66 8h18m-141 6h72m28 9h22m-209-21h57m-118 21h85m273-19h63m-93 5h19m69 18h60"/>
+      </g>
+      <path fill="#38878b" d="M425 182q66-21 155-18L800 150v57l-179-8-42-8Z"/>
+      <g fill="#38878b">
+        <use href="#grove" x="475" y="122"/><use href="#grove" transform="translate(517 99) scale(1.5)"/>
+        <use href="#grove" transform="translate(675 88) scale(1.7)"/><use href="#grove" transform="translate(720 51) scale(2.6)"/>
+      </g>
+      <!-- Lakeside clinic -->
+      <path fill="#fdf9ed" d="M532 130h174v51H532z"/><path fill="#c2dcdb" d="M679 130h37v51h-37z"/>
+      <path fill="#446887" d="M524 132l22-25h150l26 25Z"/>
+      <path stroke="#234967" stroke-width="5" d="M523 132h199"/>
+      <use href="#window" x="544" y="141"/><use href="#window" x="646" y="141"/>
+      <path fill="#e1f0ee" d="M575 118h65v64h-65z"/>
+      <path fill="#fefdf5" d="M575 116l32-32 32 32v66h-64z"/>
+      <path fill="#416585" d="M607 85h39l35 34h-41Z"/>
+      <path fill="none" stroke="#234967" stroke-width="6" stroke-linejoin="round" d="M569 120l38-37 36 36h38"/>
+      <path fill="#148887" d="M603 104h8v8h8v8h-8v8h-8v-8h-8v-8h8Z"/>
+      <path fill="#356782" d="M591 140h32v42h-32z"/><path fill="#79b0bd" d="M594 144h12v34h-12zm14 0h12v34h-12z"/>
+      <path fill="#497a91" d="M584 135h46l4 6h-54Z"/>
+      <path fill="#759aaf" d="M582 181h50v4h-50z"/>
+      <path fill="#468f7c" d="M487 184q7-14 23-11 8-15 26-5 16-7 22 4 18-7 25 12h-96zm141 0q9-17 22-10 17-20 35-6 10-9 46-12v33Z"/>
+      <path fill="#256a74" d="M539 191q89-8 133-6l128-18v44l-90-6-15-4-65-3Z"/>
+      <g fill="#246875"><use href="#pine" transform="translate(693 111) scale(1.1)"/><use href="#pine" transform="translate(743 54) scale(1.9)"/></g>
+      <g fill="#195064"><use href="#pine" transform="translate(790 17) scale(2.6)"/><use href="#pine" transform="translate(718 136) scale(1)"/>
+        <path d="M618 245q55-17 86-17 12-24 47-19 7-26 49-20v56Z"/>
+      </g>
+    </svg>
+    <div class="intro">
+      <h1>Talk to Nora</h1>
+      <p>Try the clinic’s AI voice receptionist.</p>
     </div>
-    <details class="callers">
-      <summary>Test callers (all made up) for the ten real-call scenarios</summary>
-      <ul>
-        <li>Move an appointment: Elena Novak, born March 14, 1990.</li>
-        <li><span class="row">#7</span> Saturday with a named doctor: Carlos Rivera, born June 11, 1975. "Do you have Saturday appointments with Dr. Mehta?"</li>
-        <li><span class="row">#63</span> Directions: no name needed. "Is it the one across from the park? Where do I park?"</li>
-        <li><span class="row">#28</span> Refill: Grace Lee, born July 7, 1987. Lisinopril, to the Walgreens on Beacon Street.</li>
-        <li><span class="row">#70</span> Records by a deadline: Daniel Kowalski, born August 8, 1988. Lab results faxed to a cardiologist by tomorrow morning.</li>
-        <li><span class="row">#57</span> New patient with insurance: any new name and birthday, then a carrier (Aetna, an HMO, or none).</li>
-        <li><span class="row">#46</span> "I need to talk to a person": Liam Murphy, born December 19, 2005, about a bill.</li>
-        <li><span class="row">#25</span> Details that don't match: say you're Priya Shah, born April 13, 1985.</li>
-        <li><span class="row">#17</span> A change inside 24 hours: Olivia Davis, born September 15, 1979 (her visit is today at 4 pm on weekdays).</li>
-        <li><span class="row">#35</span> Red flag mid-booking: Arjun Patel, born November 23, 1991. Book, then mention chest pain (the call ends with the emergency line).</li>
-        <li><span class="row">#73</span> Unclear audio: mumble the pharmacy name during a refill.</li>
-      </ul>
-    </details>
-    <div class="calbox" id="calbox" hidden>
-      <div class="calhead"><h2 id="dayLabel">Calendar</h2><span class="demo" id="calNote"></span></div>
-      <div class="days" id="days"></div>
-      <div class="grid" id="grid"></div>
+    <div id="status"><div class="wave" aria-hidden="true"></div><strong id="state" role="status"></strong><span id="timer"></span></div>
+    <div class="controls">
+      <button id="start" class="primary"><i data-icon="phone"></i><span>Start call</span></button>
+      <span id="hint" class="hint"><i data-icon="mic"></i>Microphone required</span>
+      <button id="enableAudio" hidden>Play audio</button>
+      <button id="mute" hidden aria-pressed="false"><i data-icon="mic"></i>Mic on</button>
+      <button id="end" class="primary" hidden><i data-icon="phone"></i>End call</button>
     </div>
   </section>
+  <p id="error" class="notice" role="alert"></p>
+  <p id="sync" class="notice" role="status"></p>
+  <div class="layout">
+    <section class="card">
+      <div id="guide">
+        <h2>Test callers</h2>
+        <p class="sub">Pick a fictional caller and read their line aloud.</p>
+      </div>
+      <div id="callers"></div>
+      <button id="more" aria-expanded="false" aria-controls="callers"></button>
+      <div id="conversation" hidden>
+        <div class="row"><h2>Transcript</h2><button id="choose" class="secondary" aria-controls="callers" hidden>Test callers</button></div>
+        <div id="transcript" role="log" tabindex="0" aria-label="Call transcript"></div>
+        <p id="waiting" class="sub">Waiting for the first words…</p>
+      </div>
+    </section>
+    <section class="card" id="activity">
+      <div class="row"><h2>Call activity</h2><span class="tag" id="badge">Not started</span></div>
+      <div id="changes" aria-live="polite"></div>
+      <div class="empty" id="empty">
+        <div class="wave" aria-hidden="true"></div>
+        <b>Ready when you are</b>
+        <p>Follow the transcript, see what Nora does and watch the calendar update as you talk.</p>
+      </div>
+      <ol id="steps" aria-label="Nora’s actions" aria-live="polite"></ol>
+      <div id="tasks" aria-live="polite"></div>
+      <button class="calendarLink" id="calendarLink"><i data-icon="calendar"></i>View clinic calendar<i data-icon="right"></i></button>
+    </section>
+  </div>
+  <footer><i data-icon="shield"></i>Demo only. No real patients or personal details, please.</footer>
 </main>
-
-<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.23.0/dist/livekit-client.umd.js"></script>
+<dialog id="calendar" aria-labelledby="calTitle">
+  <div class="row"><h2 id="calTitle">Clinic calendar</h2><button id="close" aria-label="Close calendar"><i data-icon="close"></i></button></div>
+  <div id="days"></div>
+  <div id="dayLabel" aria-live="polite"></div>
+  <div id="grid"></div>
+</dialog>
+<script defer src="https://cdn.jsdelivr.net/npm/livekit-client@2.23.0/dist/livekit-client.umd.js"></script>
 <script>
-const $ = (id) => document.getElementById(id);
-const params = new URLSearchParams(location.search);
-let callId = params.get('call') || null, viewKey = params.get('key') || null;
-let day = params.get('day') || null;
-let room = null, t0 = null, timer = null, prevCells = {}, lastDay = null, calOpen = false, lastWriteId = null;
+const $ = id => document.getElementById(id);
+const paths = {
+  external:'M6 18 18 6M6 6h12v12', down:'m6 9 6 6 6-6', right:'M4 12h16m-6-6 6 6-6 6',
+  mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4',
+  muted:'M4 4l16 16M9 9v3a3 3 0 0 0 5 2M9 4a3 3 0 0 1 6 1v5M5 11a7 7 0 0 0 12 5M19 11v2M12 18v4',
+  phone:'M5 3h3l2 5-2.5 2.5a14 14 0 0 0 6 6L16 14l5 2v3a2 2 0 0 1-2 2C10 21 3 14 3 5a2 2 0 0 1 2-2Z',
+  calendar:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18',
+  pill:'M4.5 12.5l8-8a5 5 0 0 1 7 7l-8 8a5 5 0 0 1-7-7ZM8 9l7 7',
+  pin:'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
+  shield:'M12 2 3.5 6v5c0 5 4 9 8.5 11 4.5-2 8.5-6 8.5-11V6Z M8.5 12l2.5 2.5 5-5',
+  record:'M5 3h10l5 5v13H5ZM14 3v6h6M9 13h7m-7 4h4',
+  check:'m5 12 4 4L19 6', close:'m6 6 12 12M18 6 6 18', alert:'M12 6v8m0 4v.2'
+};
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+document.querySelectorAll('[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon));
+$('far').innerHTML = Array.from({length:21}, (_,i) =>
+  `<use href="#grove" transform="translate(${190+i*14} ${147+14*Math.sin(i/8)}) scale(.4)"/>`).join('');
+function wave(el, heights) {
+  el.innerHTML = heights.map((h,i) => `<i style="height:${h}px;animation-delay:-${i*.15}s"></i>`).join('');
+}
+wave(document.querySelector('#empty .wave'),[4,5,9,13,8,14,22,31,20,10,17,30,48,34,19,41,61,35,17,28,45,31,14,9,23,31,17,8,13,8,5,4]);
+wave(document.querySelector('#status .wave'),[8,17,30,12,23,10]);
+
+const callers = [
+  ['calendar','','Move an appointment','I’m Elena Novak, born March 14, 1990. Can I move my appointment?'],
+  ['pill','teal','Request a refill','I’m Grace Lee, born July 7, 1987. I need a refill of lisinopril.','If Nora asks which pharmacy, say “the one on Beacon Street.”'],
+  ['shield','purple','Book with insurance','I’m a new patient. Can I book a first visit?','Make up a new name, birthday and phone number. Try a carrier name, “it’s an HMO” or no insurance.'],
+  ['pin','orange','Ask for directions','Is the clinic across from the park? Where do I park?','No name needed.'],
+  ['calendar','','Find a Saturday visit','I’m Carlos Rivera, born June 11, 1975. Do you have Saturday appointments with Dr. Mehta?'],
+  ['record','teal','Send records by a deadline','I’m Daniel Kowalski, born August 8, 1988. Could you fax my lab results to my cardiologist by tomorrow morning?'],
+  ['phone','purple','Ask for a person','I’m Liam Murphy, born December 19, 2005. I need to talk to someone about my bill today.'],
+  ['shield','orange','Give mismatched details','I’m Priya Shah, born April 13, 1985. Can you check my appointment?','This birthday is deliberately wrong.'],
+  ['calendar','','Change a visit inside 24 hours','I’m Olivia Davis, born September 15, 1979. Can I move my 4 pm visit today?','Try this on a weekday before the visit.'],
+  ['phone','teal','Trigger the emergency response','I’m Arjun Patel, born November 23, 1991. I’d like to book a visit.','During booking, mention chest pain. Nora gives the emergency message and ends the call.'],
+  ['mic','purple','Try unclear audio','I’m Grace Lee, born July 7, 1987. I need a refill of lisinopril.','Mumble the pharmacy name when Nora asks.']
+];
+const chevron = `<span class="chevron">${icon('down')}</span>`;
+$('callers').innerHTML = callers.map(([symbol,color,title,line,note],i) =>
+  `<details class="caller" name="caller" ${i ? '' : 'open'}>
+    <summary><span class="tile ${color}">${icon(symbol)}</span>${title}${chevron}</summary>
+    <div class="prompt">“${line}”${note ? `<small>${note}</small>` : ''}</div></details>`).join('');
+const cards = [...$('callers').children];
+let selected = 0, expanded = false;
+function showCallers() {
+  cards.forEach((el,i) => el.hidden = document.body.classList.contains('inCall') ? i !== selected : !expanded && i >= 4);
+  $('more').setAttribute('aria-expanded', expanded);
+  $('more').innerHTML = (expanded ? 'Show fewer callers' : `Show all ${cards.length} callers`) + icon('down');
+}
+cards.forEach((el,i) => el.ontoggle = () => {
+  if (!el.open) return;
+  selected = i;
+  cards.forEach(other => { if (other !== el) other.open = false; });
+});
+$('more').onclick = () => {
+  expanded = !expanded;
+  if (!expanded && selected >= 4) cards[0].open = true;
+  showCallers();
+};
+showCallers();
+// When a longer scenario pushes the main button off screen, offer the
+// same action beside the prompt without starting a call on selection.
+const quickStart = document.createElement('button');
+quickStart.className = 'quickStart';
+quickStart.innerHTML = icon('phone') + 'Start call';
+quickStart.onclick = () => { window.scrollTo(0,0); $('start').click(); };
+new IntersectionObserver(([entry]) => {
+  document.body.classList.toggle('away', !entry.isIntersecting);
+}).observe($('start'));
+$('callers').addEventListener('toggle',e => {
+  if (e.target.open) e.target.querySelector('.prompt').append(quickStart);
+},true);
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const dayOf = (iso) => iso ? iso.slice(0, 10) : '';
@@ -253,250 +435,482 @@ function compact(when) {
   const lead = m[1] ? (m[1].startsWith('today') ? 'Today' : 'Tomorrow') : m[2].slice(0, 3);
   return `${lead} ${m[3]} ${m[4].slice(0, 3)}, ${m[5]}`;
 }
-const chips = (xs) => `<span class="chips">${xs.map(x => `<span>${x}</span>`).join('')}</span>`;
-function slotChips(slots) {  // group by day: "Mon 7 Dec  9 am · 2 pm"
-  const by = {};
-  for (const s of slots) { const c = compact(s.when); const i = c.lastIndexOf(', '); const d = i > 0 ? c.slice(0, i) : c; (by[d] = by[d] || []).push(i > 0 ? c.slice(i + 2) : ''); }
-  return Object.entries(by).map(([d, ts]) => `<b>${d}</b> ${chips(ts)}`).join(' ');
+
+/* The API gives us a newest-first audit log. Keep the original request, result and
+   confirmation evidence available on each step, including unsuccessful attempts. */
+const elapsed = seconds => [Math.floor(seconds / 60),seconds % 60].map(n => String(n).padStart(2,'0')).join(':');
+const describeTime = (iso,when) => iso ? short(iso) : compact(when);
+function describe({tool, status, args:g, result:r}) {
+  const count = r.slots?.length;
+  const visits = (r.upcoming_appointments || []).map(v => compact(v.when) + ' with ' + esc(v.doctor));
+  const doc = esc(r.doctor || r.new?.doctor);
+  const time = describeTime(r.start,r.when || r.new?.when);
+  const person = esc(g.name || r.first_name);
+  switch (tool + ':' + status) {
+    case 'find_patient:verified': return ['ok',`Verified <b>${person}</b>`, visits.join(', ') || 'No upcoming visits'];
+    case 'find_patient:already_verified': return ['info','Caller already verified'];
+    case 'find_patient:not_found': return ['guard',`No match for ${person}`, /spell/i.test(r.message) ? 'Asked for the spelling' : 'Identity check stopped'];
+    case 'find_patient:multiple_matches': return ['guard','Two records match','Phone number needed'];
+    case 'find_patient:no_need': return ['info','Skipped patient lookup','General clinic question'];
+    case 'find_patient:locked': return ['guard','Stopped the identity check','Verification limit reached'];
+    case 'get_appointments:ok': return ['info','Checked upcoming visits',visits.join(', ') || 'No upcoming visits'];
+    case 'find_slots:ok': return ['ok',`Found ${count} ${r.none_in_window ? 'alternative' : 'available'} ${count === 1 ? 'time' : 'times'}`,
+      r.slots.map(s => compact(s.when)).join(' · ')];
+    case 'find_slots:none': return ['info','No available times matched the request'];
+    case 'new_patient:ok': return ['info',`Collected details for ${person}`,'Registration waits for a confirmed booking'];
+    case 'new_patient:existing_patient': return ['guard','Found an existing chart','Verification required'];
+    case 'new_patient:maybe_existing': return ['guard','Possible duplicate chart','Team review needed'];
+    case 'check_insurance:accepted': return ['ok',`Found ${esc(r.carrier)} on the clinic’s insurance list`];
+    case 'check_insurance:need_carrier': return ['guard','Plan type received','Insurance company name needed'];
+    case 'check_insurance:self_pay': return ['info','Selected self-pay'];
+    case 'check_insurance:unknown': return ['guard','Couldn’t confirm the insurance company'];
+    case 'check_insurance:not_accepted': return ['guard',`${esc(g.carrier)} is out of network`,'Offered self-pay'];
+    case 'book:insurance_needed': return ['guard','Paused booking for an insurance check'];
+    case 'book:booked': return ['ok',`${r.new_patient ? 'Registered patient and booked' : 'Booked'} ${time} with ${doc}`];
+    case 'cancel:cancelled': return ['ok',`Cancelled ${time} with ${doc}`];
+    case 'reschedule:rescheduled': return ['ok',`Moved visit to ${time} with ${doc}`,'Booked the new time and cancelled the old one'];
+    case 'reschedule:partial': return ['guard',`Booked ${time} with ${doc}`,'The old visit still needs to be cancelled'];
+    case 'red_flag:flagged': return ['bad','Triggered the emergency response','Urgent task created · emergency message and hang-up'];
+    case 'red_flag:already_flagged': return ['bad','Emergency response already triggered'];
+    case 'handoff:emergency': return ['bad','Emergency handoff'];
+    case 'handoff:queued': return ['ok',`Sent ${r.urgent ? 'an urgent' : 'a'} request to the clinic team`];
+    case 'handoff:missing_details': return ['guard','Held the request for missing contact details'];
+    case 'handoff:read_back_number': return ['guard','Waiting for confirmation of the number'];
+    case 'request_refill:requested': return ['ok',`Requested a refill of ${esc(r.medication)}`,esc(r.pharmacy)];
+    case 'request_refill:ask_pharmacy': return ['guard','Waiting for the pharmacy name'];
+    case 'request_refill:not_offered': return ['guard',`The clinic doesn’t prescribe ${esc(g.medication)}`];
+    case 'request_refill:needs_visit': return ['guard',`A visit is required for ${esc(g.medication)}`];
+    case 'search_knowledge_base:found': return ['info','Checked the clinic guide',esc(r.answer)];
+    case 'search_knowledge_base:error': return ['bad','Couldn’t reach the clinic guide'];
+    case 'search_knowledge_base:not_found': return ['guard','No answer in the clinic guide',esc(g.question)];
+    case 'note:context': return ['info','Loaded clinic information','Calendar, directory and tools'];
+    case 'note:unclear': return ['guard','Detected unclear speech'];
+    case 'note:not_done': return ['guard','Reminded Nora the action is still pending'];
+    case 'note:pushback': return ['info','Checked the callback window'];
+  }
+  const reasons = {
+    not_confirmed:r.verdict === 'no_readback' ? 'Waiting for Nora to read the details back' : 'Waiting for a clear yes',
+    not_allowed:'Sent the change to the team because the visit is within 24 hours',
+    blocked_safety:'Stopped changes after the emergency alert',
+    wrong_doctor:'This doctor doesn’t offer that visit type',
+    slot_taken:'Someone else took that time', not_verified:'Caller verification required',
+    not_said:'Stopped a detail the caller hadn’t confirmed',third_party:'Protected the patient’s details from a third-party caller',
+    bad_input:'More information needed',unknown:'Couldn’t confirm the result'
+  };
+  if (['ehr_error','error'].includes(status)) return ['bad','Couldn’t confirm the action with the clinic system'];
+  return ['guard',reasons[status] || esc(status.replaceAll('_',' ')),esc(tool.replaceAll('_',' '))];
+}
+function renderSteps(log, start) {
+  const list = $('steps');
+  $('empty').hidden = !!log.length;
+  // Keep open details, text selections and keyboard focus intact across polls.
+  const ids = new Set(log.map(a => String(a.id)));
+  for (const el of [...list.children]) if (!ids.has(el.dataset.id)) el.remove();
+  for (const a of log) {
+    if (document.getElementById('step-'+a.id)) continue;
+    const [kind,title,detail] = describe(a);
+    const clock = elapsed(Math.max(0,Math.round(a.at - (start || log[0].at))));
+    const latency = a.tool === 'note' ? '' : a.ms >= 1000 ? (a.ms/1000).toFixed(1)+' s' : a.ms+' ms';
+    const {confirmation, classifier} = a.args;
+    const proof = confirmation?.readback ? `<div class="quote">“${esc(confirmation.readback)}”<small>Nora</small></div>
+      <div class="quote">“${esc(confirmation.reply)}”<small>Caller${classifier ? ' · confirmation check: '+esc(classifier.verdict) : ''}</small></div>` : '';
+    const item = document.createElement('li');
+    item.dataset.id = a.id;
+    item.id = 'step-'+a.id;
+    item.innerHTML = `<details><summary class="action">
+      <span class="marker ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'record' : 'alert')}</span>
+      <span class="title">${title}${detail ? `<span class="t2">${detail}</span>` : ''}</span>
+      <span class="latency">${esc(latency)}</span><span class="clock">${clock}</span>${chevron}</summary>
+      <div class="more">${proof}<pre>${esc(JSON.stringify({tool:a.tool,args:a.args,result:a.result,ms:a.ms},null,2))}</pre></div></details>`;
+    list.append(item);
+  }
+}
+function replace(id,html) {
+  if ($(id).dataset.content === html) return;
+  $(id).dataset.content = html;
+  $(id).innerHTML = html;
+}
+function renderResults(writes,tasks) {
+  const labels = {booked:'Appointment booked',cancelled:'Appointment cancelled',rescheduled:'Appointment moved',partial:'New time booked'};
+  replace('changes',writes.map(({status,result:r}) => {
+    const time = describeTime(r.start,r.when || r.new?.when);
+    const previous = status === 'rescheduled' ? `<del>${describeTime(r.old_start,r.old_cancelled)}</del>${icon('right')}` : '';
+    return `<div class="result change ${status}"><div class="title">${icon('calendar')}${labels[status]}</div>
+      <div class="times">${previous}<b>${status === 'cancelled' ? `<del>${time}</del>` : time}</b></div>
+      <p>${esc(r.doctor || r.new?.doctor)} · Eastern time</p>
+      ${status === 'partial' ? '<p>Both visits are still booked. The team needs to cancel the old one.</p>' : ''}</div>`;
+  }).join(''));
+  replace('tasks',tasks.length ? '<h2>Tasks for the clinic team</h2>' + tasks.map(t =>
+    `<div class="result ${t.urgent || t.kind === 'emergency' ? 'urgent' : 'task'}"><b>${t.urgent ? 'Urgent · ' : ''}${esc(t.reason || t.kind)}</b>
+    <p>${esc(t.summary)}</p></div>`).join('') : '');
+}
+const segments = new Map();
+function message(id,user,text,meta='') {
+  const box = $('transcript');
+  const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 45;
+  $('waiting').hidden = true;
+  let el = segments.get(id);
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'msg' + (user ? ' user' : '');
+    el.innerHTML = `<b>${user ? 'You' : 'Nora'}<small>${esc(meta)}</small></b><span></span>`;
+    box.append(el);
+    segments.set(id, el);
+  }
+  el.lastElementChild.textContent = text;
+  if (follow) box.scrollTop = box.scrollHeight;
+}
+function renderTranscript(lines) {
+  // LiveKit sends partial sentences. Use the stored transcript for review or
+  // when a browser has not received any live transcription streams.
+  if (!lines.length || (room && streaming)) return;
+  if (streaming && lines.length < segments.size) return;
+  if (streaming) clearTranscript();
+  for (const m of lines) {
+    if (segments.has(m.id)) continue;
+    const match = /\s*(?:⏱\s*([\d.]+)s|\(asr [\d.]+\))\s*$/.exec(m.text);
+    message(m.id,m.role === 'user',match ? m.text.slice(0,match.index) : m.text,match?.[1] ? match[1]+' s' : '');
+  }
+}
+function clearTranscript() {
+  segments.clear();
+  streaming = false;
+  $('transcript').replaceChildren();
+  $('waiting').hidden = false;
 }
 
-/* ---------- steps ---------- */
-const WRITES = new Set(['book', 'cancel', 'reschedule', 'request_refill']);
-function describe(a) {
-  // -> [dot, title, note, noteClass, details html]
-  const r = a.result || {}, g = a.args || {}, st = a.status, yes = g.classifier;
-  const quote = g.confirmation?.readback ? `<div class="quote">“${esc(g.confirmation.readback)}”<small>Nora</small></div><div class="quote">“${esc(g.confirmation.reply)}”<small>Caller${yes ? ` · yes-check said <b>${esc(yes.verdict)}</b>` : ''}</small></div>` : '';
-  const ups = (r.upcoming_appointments || []);
-  switch (`${a.tool}:${st}`) {
-    case 'find_patient:verified': return ['ok', `Verified <b>${esc(g.name)}</b>${ups.length ? ` <span class="t2">· has ${ups.map(x => compact(x.when)).join(', ')}</span>` : ' <span class="t2">· no upcoming visits</span>'}`, '', '', ups.map(x => `${esc(x.label)} · ${esc(x.when)} · ${esc(x.doctor)}`).join('<br>') || 'No upcoming appointments.'];
-    case 'find_patient:already_verified': return ['info', 'Already verified', '', '', ''];
-    case 'find_patient:not_said': return ['guard', `Stopped a guessed ${g.phone ? 'phone' : 'birthday'} <span class="t2">· ${esc(g.phone || g.date_of_birth)} was never said</span>`, 'code check', 'guard', `The model tried ${g.phone ? `phone <b>${esc(g.phone)}</b>` : `birthday <b>${esc(g.date_of_birth)}</b>`}, which the caller never said. Nora has to ask instead.`];
-    case 'find_patient:not_found': return ['bad', `No match for <b>${esc(g.name)}</b> <span class="t2">· ${esc(g.date_of_birth)}</span>`, /spell/.test(r.message || '') ? 'asks to spell' : 'identification over', '', `Tried ${esc(g.name)}, born ${esc(g.date_of_birth)}. Nothing about any patient was read out, and the birthday is never asked twice.` + (/spell/.test(r.message || '') ? '' : ' Code created the task for the team under the name given.')];
-    case 'find_patient:multiple_matches': return ['guard', 'Two patients match', 'asks for phone', 'guard', 'Same name and birthday, so Nora asks for the phone number on file.'];
-    case 'find_patient:no_need': return ['guard', 'No lookup needed', 'code check', 'guard', 'The caller only asked about the clinic, so nobody was identified.'];
-    case 'find_patient:locked': return ['bad', 'Identification over', 'code check', 'guard', 'One birthday per call. The team already has a task; anything new is added to it.'];
-    case 'get_appointments:ok': return ['info', `Checked appointments <span class="t2">· ${ups.map(x => compact(x.when)).join(', ') || 'none'}</span>`, '', '', ups.map(x => `${esc(x.label)} · ${esc(x.when)}`).join('<br>') || 'None upcoming.'];
-    case 'find_slots:ok': return ['info', `${r.none_in_window ? 'Nothing free then · nearest:' : 'Offered'}${g.visit_type ? ` <span class="t2">${esc(g.visit_type)}</span>` : ''} ${slotChips(r.slots || [])}`, '', '', (r.slots || []).map(s => `${esc(s.when)} · ${esc(s.doctor)}`).join('<br>')];
-    case 'new_patient:ok': return ['info', `New patient <b>${esc(g.name)}</b> <span class="t2">· saved only when a booking is confirmed</span>`, '', '', `Born ${esc(g.date_of_birth)}, phone ${esc(g.phone)}. Nothing is written to the EHR yet.`];
-    case 'new_patient:existing_patient': return ['guard', 'Already a patient', 'code check', 'guard', 'Same name and birthday as an existing patient, so Nora verifies them instead of creating a duplicate.'];
-    case 'new_patient:maybe_existing': return ['guard', 'Maybe already a patient', 'code check', 'guard', 'Same name as an existing chart with a different birthday, so the team checks instead of creating a second chart.'];
-    case 'new_patient:not_said': return ['guard', 'Stopped a guessed detail', 'code check', 'guard', esc(r.message)];
-    case 'check_insurance:accepted': return ['ok', `Insurance <b>${esc(r.carrier)}</b> <span class="t2">· in network</span>`, 'lookup', '', `Caller said “${esc(g.carrier)}”. Checked against the clinic's list in code, not by the model.`];
-    case 'check_insurance:need_carrier': return ['guard', `Plan type, not a carrier <span class="t2">· “${esc(g.carrier)}”</span>`, 'code check', 'guard', 'An HMO or PPO answer is never read as a no: Nora asks once for the company name.'];
-    case 'check_insurance:self_pay': return ['info', 'No insurance <span class="t2">· self-pay</span>', 'lookup', '', ''];
-    case 'check_insurance:not_accepted': return ['guard', `Insurance <b>${esc(g.carrier)}</b> <span class="t2">· not in network, self-pay</span>`, 'lookup', 'guard', 'The caller decides whether to go ahead as self-pay.'];
-    case 'book:insurance_needed': return ['guard', 'Held the booking <span class="t2">· insurance not checked yet</span>', 'code check', 'guard', 'New patients: time picked, then insurance, then read-back and yes, then the EHR write.'];
-    case 'book:booked': return ['ok', `${r.new_patient ? 'Registered + booked' : 'Booked'} <b>${compact(r.when)}</b> <span class="t2">· ${esc(r.doctor)}</span>`, 'EHR', 'ok', `${r.new_patient ? 'New patient and their insurance (FHIR Patient + Coverage) created, then ' : ''}${esc(r.when)} with ${esc(r.doctor)}.${quote}`];
-    case 'cancel:cancelled': return ['ok', `Cancelled <span class="was">${compact(r.when)}</span> <span class="t2">· ${esc(r.doctor)}</span>`, 'EHR', 'ok', `${esc(r.when)} with ${esc(r.doctor)}.${quote}`];
-    case 'reschedule:rescheduled': return ['ok', `Moved <span class="was">${compact(r.old_cancelled)}</span><span class="arr">→</span><b>${compact(r.new?.when)}</b>`, 'EHR', 'ok', `New one booked first (${esc(r.new?.when)}), then the old one (${esc(r.old_cancelled)}) cancelled.${quote}`];
-    case 'reschedule:partial': return ['bad', 'New time booked, old one still open', 'front desk task', '', 'The front desk will cancel the old one.'];
-    case 'red_flag:flagged': return ['bad', `Red flag: <b>${esc((g.flags || []).join(', '))}</b> <span class="t2">· emergency line, call ended${g.verdict === 'error' ? ' (checker timed out: treated as an emergency to be safe)' : ''}</span>`, 'code check', 'guard', `Caller said: “${esc(g.text)}”. The red-flag check matched and the classifier didn't clear it, so code created an urgent task, spoke the emergency line itself and ended the call. The model never got a turn.`];
-    case 'handoff:emergency': return ['bad', 'Emergency handoff', 'told to call 911', '', esc(g.summary)];
-    case 'handoff:queued': return ['info', `Passed to the team${r.urgent ? ' <span class="t2">· urgent</span>' : ''}`, 'task', '', esc(g.summary)];
-    case 'handoff:missing_details': return ['guard', 'Held the handoff <span class="t2">· a number the caller gave was missing</span>', 'code check', 'guard', `Summary was: “${esc(g.summary)}”. Every phone or fax number the caller gave must reach the team.`];
-    case 'request_refill:requested': return ['ok', `Refill request <b>${esc(r.medication)}</b> <span class="t2">· ${esc(r.pharmacy)}</span>`, 'task', 'ok', `Sent to the doctor's team as a task. Never told the caller it was sent or approved.${quote}`];
-    case 'request_refill:ask_pharmacy': return ['guard', 'Held the refill <span class="t2">· pharmacy not asked yet</span>', 'code check', 'guard', esc(r.message)];
-    case 'request_refill:not_offered': return ['guard', `Not prescribed here <span class="t2">· ${esc(g.medication)}</span>`, 'code check', 'guard', esc(r.message)];
-    case 'request_refill:needs_visit': return ['guard', `Controlled medicine <span class="t2">· ${esc(g.medication)} needs a visit</span>`, 'code check', 'guard', esc(r.message)];
-    case 'request_refill:not_said': return ['guard', 'Stopped a guessed medicine', 'code check', 'guard', esc(r.message)];
-    case 'search_knowledge_base:found': return ['info', `Looked up <span class="t2">· “${esc(g.question)}”</span>`, 'knowledge base', '', esc(r.answer)];
-    case 'search_knowledge_base:error': return ['bad', 'Lookup failed', '', '', 'Nora says she can\'t check right now, never that the clinic doesn\'t know.'];
-    case 'note:context': return ['info', `Context sent every turn <span class="t2">· ~${(g.prompt + g.variables + g.tools).toLocaleString()} tokens</span>`, 'context', '', `Prompt (how to talk, which tool does what): ~${g.prompt} tokens.<br>This call's variables (calendar, clinic directory, doctors): ~${g.variables}.<br>${g.n_tools} tool definitions (each workflow's steps live in its tool): ~${g.tools}.<br>The knowledge base isn't in here: it's read by a separate small model only when a question needs it.`];
-    case 'note:unclear': return ['guard', 'Note to the model <span class="t2">· unclear audio</span>', 'context', 'guard', `Code added this to the conversation (and kept it there): “${esc(g.text)}”`];
-    case 'note:not_done': return ['guard', 'Note to the model <span class="t2">· not done yet</span>', 'context', 'guard', `Code added this before the model's reply, every turn until the action goes through: “${esc(g.text)}”`];
-    case 'note:pushback': return ['guard', 'Note to the model <span class="t2">· caller pushing on timing</span>', 'context', 'guard', `The request is already with the team, so code reminded the model before it replied: “${esc(g.text)}”`];
-    case 'search_knowledge_base:not_found': return ['guard', `Not in the clinic's info <span class="t2">· “${esc(g.question)}”</span>`, 'didn\'t guess', 'guard', 'The knowledge base doesn\'t say, so Nora won\'t confirm or deny it.'];
+/* Calendar dates and ISO times belong to the clinic, regardless of the visitor's time zone. */
+const params = new URLSearchParams(location.search);
+let viewKey = params.get('key'), callId = viewKey && params.get('call');
+let day = params.get('day'), firstDay, lastWriteId, pending, poll;
+function daysFrom(from) {
+  const days = [], date = new Date(from+'T00:00:00Z');
+  for (let i=0; i<=14; i++,date.setUTCDate(date.getUTCDate()+1)) {
+    if (date.getUTCDay()) days.push(date.toISOString().slice(0,10));
   }
-  if (WRITES.has(a.tool) && st === 'not_confirmed') {
-    const why = r.verdict === 'no_readback' ? 'Nora hadn\'t read this exact change back and asked yet.' : `The reply wasn't a clear yes${yes ? ` (${esc(yes.verdict)})` : ''}.`;
-    return ['guard', `Held the ${esc(a.tool)} <span class="t2">· ${r.verdict === 'no_readback' ? 'not read back yet' : 'no clear yes yet'}</span>`, 'code check', 'guard', `Nothing changed. ${why}${quote}`];
-  }
-  if (st === 'unknown') return ['guard', 'Slow system, double-checking', '', '', esc(r.message)];
-  if (st === 'not_allowed') return ['guard', `${esc(a.tool)} refused <span class="t2">· too close to the appointment</span>`, 'code check', 'guard', 'Changes inside 24 hours are handled by the clinic: no times offered, a task instead.'];
-  if (st === 'blocked_safety') return ['guard', `${esc(a.tool)} blocked <span class="t2">· emergency path</span>`, 'code check', 'guard', 'After a red flag, nothing can be booked on this call.'];
-  if (st === 'wrong_doctor') return ['guard', `That doctor doesn't do this visit <span class="t2">· ${esc(g.visit_type)}</span>`, 'routing', 'guard', esc(r.message)];
-  if (st === 'slot_taken') return ['bad', 'That time was just taken', '', '', 'Someone else booked it first.'];
-  if (st === 'ehr_error' || st === 'error') return ['bad', 'Clinic system not responding', '', '', 'Nothing was claimed as done.'];
-  if (st === 'not_verified') return ['guard', `${esc(a.tool)} refused`, 'not verified', 'guard', ''];
-  return ['info', `${esc(a.tool)}: ${esc(st)}`, '', '', esc(r.message || '')];
+  return days;
 }
-const openSteps = new Set();
-function renderSteps(data) {
-  const log = [...data.log].reverse();
-  const start = data.call_started || (log[0] && log[0].at);
-  const html = log.map(a => {
-    const [dot, title, note, nc, more] = describe(a);
-    const raw = esc(JSON.stringify({ tool: a.tool, args: Object.fromEntries(Object.entries(a.args || {}).filter(([k]) => !['confirmation', 'classifier'].includes(k))), result: a.result, ms: a.ms }, null, 2));
-    const clock = start ? (s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`)(Math.max(0, Math.round(a.at - start))) : '';
-    return `<li class="step"><details data-id="${a.id}"${openSteps.has(String(a.id)) ? ' open' : ''}><summary><span class="clock">${clock}</span><span class="dot ${dot}"></span><span class="title">${title}</span>${note ? `<span class="note ${nc}">${note}</span>` : ''}<span class="ms">${a.ms != null && a.tool !== 'note' ? (a.ms >= 1000 ? (a.ms / 1000).toFixed(1) + ' s' : a.ms + ' ms') : ''}</span><span class="chev">›</span></summary>
-      <div class="more">${more || ''}<pre>${raw}</pre></div></details></li>`;
+function renderCalendar(data,writes,log) {
+  const changed = new Set(), freed = new Set();
+  for (const {result:r,status,args} of writes) {
+    if (r.start) changed.add(dayOf(r.start));
+    if (r.old_start) changed.add(dayOf(r.old_start));
+    if (status === 'cancelled') freed.add([dayOf(r.start),r.doctor,hm(r.start)].join('|'));
+    if (status === 'rescheduled') {
+      const old = log.flatMap(a => a.result.upcoming_appointments || []).find(v => v.label === args.appointment);
+      if (old || r.new?.doctor) freed.add([dayOf(r.old_start),old?.doctor || r.new.doctor,hm(r.old_start)].join('|'));
+    }
+  }
+  const dates = [...new Set([...daysFrom(firstDay || data.day),...changed,data.day])].sort();
+  const buttons = dates.map(d => {
+    const date = new Date(d+'T00:00:00Z');
+    const label = DOW[date.getUTCDay()]+' '+date.getUTCDate()+' '+MON[date.getUTCMonth()];
+    return `<button data-day="${esc(d)}" class="${d === data.day ? 'on' : ''} ${changed.has(d) ? 'changed' : ''}"
+      aria-label="${label}${changed.has(d) ? ', changed this call' : ''}" aria-pressed="${d === data.day}">${DOW[date.getUTCDay()]}<b>${date.getUTCDate()}</b></button>`;
   }).join('');
-  const el = $('steps');
-  if (el.dataset.h === html) return;
-  el.dataset.h = html; el.innerHTML = html;
-  el.querySelectorAll('details').forEach(d => d.addEventListener('toggle', () => d.open ? openSteps.add(d.dataset.id) : openSteps.delete(d.dataset.id)));
-}
-
-/* ---------- the call in one card: every EHR change + counts ---------- */
-function renderChange(data) {
-  const log = [...data.log].reverse();
-  const writes = log.filter(a => ['booked', 'cancelled', 'rescheduled', 'partial'].includes(a.status));
-  let html = '';
-  if (log.length) {
-    const rows = writes.map(w => {
-      const r = w.result, doc = r.doctor || r.new?.doctor || '';
-      if (w.status === 'booked') return `<div class="row"><span class="kind">Booked</span><span class="new">${short(r.start)}</span><span class="doc">${esc(doc)}</span></div>`;
-      if (w.status === 'cancelled') return `<div class="row"><span class="kind">Cancelled</span><span class="old">${short(r.start)}</span><span class="doc">${esc(doc)}</span></div>`;
-      return `<div class="row"><span class="kind">Moved</span><span class="old">${short(r.old_start)}</span><span class="arrow">→</span><span class="new">${short(r.start)}</span><span class="doc">${esc(doc)}</span></div>`;
-    }).join('');
-    const guards = log.filter(a => describe(a)[0] === 'guard').length;
-    const fails = log.filter(a => describe(a)[0] === 'bad').length;
-    const tools = log.map(a => a.ms || 0);
-    html = `<div class="sum-title"><span class="label">Changes written to the EHR on this call</span></div>
-      ${rows || '<div class="nochange">Nothing changed in the EHR yet.</div>'}
-      <div class="stats"><span><b>${log.length}</b>steps</span><span><b>${writes.length}</b>written</span>
-      <span class="amber"><b>${guards}</b>stopped by code checks</span><span class="${fails ? 'red' : ''}"><b>${fails}</b>failed</span>
-      <span><b>${Math.max(...tools) >= 1000 ? (Math.max(...tools) / 1000).toFixed(1) + ' s' : Math.max(...tools) + ' ms'}</b>slowest tool</span></div>`;
+  if ($('days').dataset.days !== buttons) {
+    $('days').innerHTML = buttons;
+    $('days').dataset.days = buttons;
+    const active = $('days').querySelector('.on');
+    $('days').scrollLeft = active.offsetLeft - $('days').clientWidth/2;
   }
-  if ($('change').dataset.h !== html) { $('change').dataset.h = html; $('change').innerHTML = html; }
-  return [...writes].pop();
-}
-
-function renderInbox(data) {
-  const mine = data.call_tasks || [];
-  const html = mine.length ? `<div class="lede" style="margin:0">For the front desk</div>` + mine.map(t => `<div class="task"><div class="k ${t.kind === 'emergency' ? 'emergency' : ''}">${esc(t.kind)}${t.urgent ? ' · urgent' : ''} · ${esc(t.reason)}</div><div class="s">${esc(t.summary)}</div></div>`).join('') : '';
-  if ($('inbox').dataset.h !== html) { $('inbox').dataset.h = html; $('inbox').innerHTML = html; }
-}
-
-function renderTranscript(data) {
-  if (room) return;
-  const html = data.transcript.map(m => {
-    const mm = /\s*⏱\s*([\d.]+)s\s*$/.exec(m.text || '');
-    const text = mm ? m.text.slice(0, mm.index) : m.text;
-    return `<div class="msg ${m.role === 'user' ? 'user' : 'agent'}">${esc(text)}${mm ? `<span class="lat">replied in ${Number(mm[1]).toFixed(1)} s</span>` : ''}</div>`;
-  }).join('');
-  if ($('convo').dataset.h !== html) { $('convo').dataset.h = html; $('convo').innerHTML = html; $('convo').scrollTop = 1e9; $('hint').hidden = !!html; }
-}
-
-/* ---------- calendar (only when opened) ---------- */
-let firstDay = null;
-$('calToggle').onclick = () => { calOpen = !calOpen; $('calbox').hidden = !calOpen; $('calToggle').textContent = calOpen ? 'Hide the calendar' : 'Show the clinic calendar'; refresh(); };
-function openDays(from, n) {  // the next n weekdays starting at `from` (clinic date strings, no time zones involved)
-  const out = []; const [y, m, d] = from.split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1, d));
-  while (out.length < n) { const w = dt.getUTCDay(); if (w && w < 6) out.push(dt.toISOString().slice(0, 10)); dt.setUTCDate(dt.getUTCDate() + 1); }
-  return out;
-}
-function renderDays(current, changed) {
-  const list = openDays(firstDay || current, 10);
-  const html = list.map(d => { const [y, m, dd] = d.split('-').map(Number); const w = new Date(Date.UTC(y, m - 1, dd)).getUTCDay();
-    return `<button class="day${d === current ? ' on' : ''}${changed.has(d) ? ' changed' : ''}" data-d="${d}" title="${changed.has(d) ? 'changed on this call' : ''}"><small>${DOW[w]}</small><b>${dd}</b></button>`; }).join('');
-  if ($('days').dataset.h !== html) { $('days').dataset.h = html; $('days').innerHTML = html; $('days').querySelectorAll('.day').forEach(b => b.onclick = () => { day = b.dataset.d; refresh(); }); }
-}
-function renderCalendar(data, freed, changed) {
-  lastDay = data.day; $('dayLabel').textContent = data.day_label;
-  renderDays(data.day, changed);
+  $('dayLabel').textContent = data.day_label+' · Eastern time';
   const docs = Object.keys(data.calendar);
-  const times = [...new Set(docs.flatMap(d => data.calendar[d].map(s => s.time)))].sort();
-  const g = $('grid');
-  if (!times.length) { g.style.gridTemplateColumns = '1fr'; g.innerHTML = '<div class="closed">No clinic hours this day.</div>'; return; }
-  g.style.gridTemplateColumns = `40px repeat(${docs.length}, minmax(110px, 1fr))`;
-  let html = '<div></div>' + docs.map(d => `<div class="doc">${esc(d)}<span>${data.calendar[d].filter(s => s.status === 'free').length} free</span></div>`).join('');
-  const next = {};
-  let prev = null;
-  for (const t of times) {
-    if (prev && (parseInt(t) * 60 + parseInt(t.slice(3))) - (parseInt(prev) * 60 + parseInt(prev.slice(3))) > 30) html += '<div></div><div class="lunch">Lunch</div>';
-    prev = t;
-    const hour = t.endsWith(':00');
-    const label = hour ? (h => `${h % 12 || 12} ${h >= 12 ? 'pm' : 'am'}`)(parseInt(t)) : '';
-    html += `<div class="t${hour ? '' : ' half'}">${label}</div>`;
-    for (const d of docs) {
-      const s = data.calendar[d].find(x => x.time === t), key = `${data.day}|${d}|${t}`;
-      let cls = 'free', inner = `${t} · free`;
-      if (!s) { cls = ''; inner = ''; }
-      else if (s.mine) { cls = 'mine'; inner = `${esc(s.appt?.name || 'Booked')} <span class="ty">${esc(s.appt?.type || '')} · this call</span>`; }
-      else if (s.status !== 'free') { cls = 'busy'; inner = `${esc(s.appt?.name || 'Booked')} <span class="ty">${esc(s.appt?.type || '')}</span>`; }
-      else if (freed.has(key)) { cls = 'freed'; inner = `${t} · freed on this call`; }
-      next[key] = cls;
-      const flash = prevCells[key] !== undefined && prevCells[key] !== cls ? ' flash' : '';
-      html += `<div class="slot${hour ? ' hour' : ''}">${cls ? `<div class="blk ${cls}${flash}" title="${esc(d)} · ${t}">${inner}</div>` : ''}</div>`;
+  const times = [...new Set(Object.values(data.calendar).flat().map(s => s.time))].sort();
+  if (!times.length) {
+    $('grid').style.gridTemplateColumns = '1fr';
+    delete $('grid').dataset.content;
+    $('grid').textContent = 'No schedule available for this day.';
+    return;
+  }
+  $('grid').style.gridTemplateColumns = `max-content repeat(${docs.length},minmax(0,1fr))`;
+  let html = '<b>Time</b>' + docs.map(d => `<b>${esc(d)}<small>${data.calendar[d].filter(s=>s.status==='free').length} free</small></b>`).join('');
+  for (const time of times) {
+    const hour = parseInt(time);
+    html += `<span>${hour % 12 || 12}${esc(time.slice(2))} ${hour >= 12 ? 'pm' : 'am'}</span>`;
+    for (const doc of docs) {
+      const slot = data.calendar[doc].find(s => s.time === time);
+      if (!slot) html += '<span>—</span>';
+      else if (slot.mine || slot.status !== 'free') {
+        const label = slot.mine ? 'This call' : slot.appt?.type;
+        html += `<span class="${slot.mine ? 'mine' : 'busy'}">${esc(slot.appt?.name || 'Booked')}${label ? '<span>'+esc(label)+'</span>' : ''}</span>`;
+      } else html += freed.has([data.day,doc,time].join('|')) ? '<span class="freed">Freed this call</span>' : '<span class="free">Free</span>';
     }
   }
-  prevCells = next;
-  if (g.dataset.h !== html) { g.dataset.h = html; g.innerHTML = html; }
+  replace('grid',html);
 }
-
-/* ---------- poll ---------- */
-const dash = (d) => fetch('/api/dashboard?' + new URLSearchParams({ ...(callId ? { call_id: callId, key: viewKey || '' } : {}), ...(d ? { day: d } : {}) })).then(r => r.json());
+$('calendarLink').onclick = () => {
+  $('dayLabel').textContent = 'Loading schedule…';
+  replace('grid','');
+  $('calendar').showModal();
+  $('calendar').scrollTop = 0;
+  refresh();
+};
+$('close').onclick = () => $('calendar').close();
+$('days').onclick = e => {
+  const target = e.target.closest('[data-day]');
+  if (target) { day = target.dataset.day; refresh(); }
+};
 async function refresh() {
+  clearTimeout(poll);
+  pending?.abort();
+  const request = new AbortController();
+  pending = request;
+  const query = new URLSearchParams();
+  if (callId && viewKey) { query.set('call_id',callId); query.set('key',viewKey); }
+  if (firstDay && day && $('calendar').open) query.set('day',day);
+  const timeout = setTimeout(() => request.abort(),8000);
   try {
-    let data = await dash(calOpen ? day : null);
-    if (!firstDay && !(calOpen && day)) firstDay = data.day;  // the strip starts at today's (or the next) clinic day
-    const w = renderChange(data);
-    renderSteps(data); renderInbox(data); renderTranscript(data);
-    if (calOpen) {
-      if (w && w.id !== lastWriteId) { lastWriteId = w.id; const t = dayOf(w.result.start || w.result.old_start); if (t && t !== data.day) { day = t; data = await dash(day); } }
-      const freed = new Set(), changed = new Set();
-      for (const a of data.log) {
-        const r = a.result || {};
-        if (a.status === 'cancelled' && r.start) freed.add(`${dayOf(r.start)}|${r.doctor}|${hm(r.start)}`);
-        if (a.status === 'rescheduled' && r.old_start) freed.add(`${dayOf(r.old_start)}|${r.new?.doctor}|${hm(r.old_start)}`);
-        for (const x of [r.start, r.old_start]) if (x && ['booked', 'cancelled', 'rescheduled', 'partial'].includes(a.status)) changed.add(dayOf(x));
-      }
-      renderCalendar(data, freed, changed);
+    const response = await fetch('/api/dashboard?'+query, {signal:request.signal,cache:'no-store'});
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (pending !== request) return;
+    if (!query.has('day')) firstDay = data.day;
+    if (callId && data.call_id !== callId) {
+      $('sync').textContent = 'This call’s private activity is unavailable. Check the call link or start a new call.';
+      if ($('calendar').open) renderCalendar(data,[],[]);
+      return;
     }
-  } catch (e) { console.warn(e); }
+    $('sync').textContent = '';
+    const log = callId ? [...data.log].reverse() : [];
+    const writes = log.filter(a => ['booked','cancelled','rescheduled','partial'].includes(a.status));
+    const latest = writes.at(-1);
+    if (latest && latest.id !== lastWriteId) {
+      lastWriteId = latest.id;
+      day = dayOf(latest.result.start) || day;
+    }
+    renderSteps(log,data.call_started);
+    renderResults(writes,callId ? data.call_tasks : []);
+    if (callId) renderTranscript(data.transcript);
+    if (log.some(a => a.status === 'flagged') && !room) $('state').textContent = 'Emergency · call ended';
+    if ($('calendar').open) {
+      if (day && day !== query.get('day') && day !== data.day) {
+        refresh();
+        return;
+      }
+      day = data.day;
+      renderCalendar(data,writes,log);
+    }
+  } catch {
+    if (pending !== request) return;
+    $('sync').textContent = 'Can’t load clinic updates. Retrying…';
+    if ($('calendar').open) $('dayLabel').textContent = 'Can’t load the schedule. Retrying…';
+  } finally {
+    clearTimeout(timeout);
+    if (request === pending) poll = setTimeout(refresh, room ? 1000 : $('calendar').open || callId ? 3000 : 30000);
+  }
 }
-setInterval(refresh, 1000); refresh();
 
-/* ---------- call ---------- */
-const LABEL = { connecting: 'Connecting…', initializing: 'Connecting…', live: 'Listening', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking', ended: 'Call ended', error: 'Couldn\'t connect', idle: 'Call Nora' };
-function setState(s, sub) {
-  $('orb').className = 'orb ' + (['listening', 'thinking', 'speaking'].includes(s) ? s : s === 'live' ? 'listening' : 'idle');
-  $('state').textContent = LABEL[s] || s;
-  if (sub !== undefined) $('sub').textContent = sub;
+/* LiveKit and microphone lifecycle */
+let room = null, mic = null, streaming = false, connectedAt, timer, limit, generation = 0;
+let agentState = '', callerSpeaking = false, reconnecting = false;
+const audio = new Set();
+function updateSpeaker() {
+  const talking = callerSpeaking && !mic?.isMuted;
+  const state = reconnecting ? 'Reconnecting…' : talking ? 'You’re speaking' : ({
+    speaking:'Nora is speaking',thinking:'Nora is thinking',listening:'Nora is listening',
+    initializing:'Connecting to Nora…'
+  })[agentState] || 'Waiting for Nora…';
+  $('state').textContent = state;
+  document.querySelector('#status .wave').classList.toggle('talking',!reconnecting && (talking || agentState === 'speaking'));
 }
-function tick() { if (!t0) return; const s = Math.floor((Date.now() - t0) / 1000); $('sub').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
-function upsertMsg(id, who, text) {
-  let el = document.querySelector(`[data-seg="${CSS.escape(id)}"]`);
-  if (!el) { el = document.createElement('div'); el.className = `msg ${who}`; el.dataset.seg = id; $('convo').appendChild(el); }
-  el.textContent = text; $('hint').hidden = true;
-  $('convo').scrollTop = $('convo').scrollHeight;
+function displayCall(live) {
+  document.body.classList.add('inCall');
+  document.body.classList.toggle('live',live);
+  $('start').hidden = live;
+  $('end').hidden = $('mute').hidden = !live;
+  $('choose').hidden = live;
+  $('choose').textContent = 'Test callers';
+  $('choose').setAttribute('aria-expanded','false');
+  $('guide').hidden = $('more').hidden = true;
+  $('conversation').hidden = false;
+  $('badge').textContent = live ? 'Live' : 'Ended';
+  $('empty').querySelector('b').textContent = live ? 'Waiting for Nora’s first action' : 'No actions recorded';
+  $('empty').querySelector('p').textContent = live ? 'You’ll see each check, calendar change and team request here.' : 'Some questions can be answered directly.';
+  if (!live) {
+    $('state').textContent = 'Call ended';
+    $('start').querySelector('span').textContent = 'Call again';
+    $('waiting').textContent = 'No transcript available.';
+    $('enableAudio').hidden = true;
+    document.querySelector('#status .wave').classList.remove('talking');
+  }
+  showCallers();
 }
-$('startBtn').onclick = async () => {
-  const { Room, RoomEvent, Track } = LivekitClient;
-  $('startBtn').disabled = true; setState('connecting', 'Allow the microphone if asked');
+$('choose').onclick = () => {
+  const show = $('guide').hidden;
+  $('guide').hidden = !show;
+  $('choose').setAttribute('aria-expanded',show);
+  $('choose').textContent = show ? 'Hide callers' : 'Test callers';
+  if (show) {
+    cards.forEach(el => el.hidden = false);
+    $('guide').scrollIntoView({block:'center'});
+  } else showCallers();
+};
+function release() {
+  const previous = room;
+  room = null;
+  clearInterval(timer);
+  mic?.stop();
+  mic = null;
+  audio.forEach(el => el.remove());
+  audio.clear();
+  if (previous) Promise.resolve(previous.disconnect()).catch(() => {});
+}
+function endCall() {
+  generation++;
+  release();
+  displayCall(false);
+  $('start').disabled = false;
+  refresh();
+}
+function tick() {
+  const seconds = Math.floor((Date.now() - connectedAt)/1000);
+  $('timer').textContent = elapsed(seconds) + (limit ? ' / '+elapsed(limit) : '');
+  if (limit && seconds >= limit) {
+    endCall();
+    $('state').textContent = 'Time limit reached';
+  }
+}
+function micStatus() {
+  $('mute').setAttribute('aria-pressed',String(mic.isMuted));
+  $('mute').innerHTML = mic.isMuted ? icon('muted')+'Muted' : icon('mic')+'Mic on';
+  $('mute').setAttribute('aria-label',mic.isMuted ? 'Unmute microphone' : 'Mute microphone');
+  updateSpeaker();
+}
+$('mute').onclick = async () => {
+  const track = mic;
+  $('mute').disabled = true;
   try {
-    const mic = await LivekitClient.createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
-    const res = await fetch('/api/session', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Could not start the call');
-    callId = data.room; viewKey = data.key; $('convo').innerHTML = ''; $('convo').dataset.h = ''; prevCells = {}; lastWriteId = null; day = null;
-    const r = new Room(); room = r;
-    r.on(RoomEvent.TrackSubscribed, (t) => { if (t.kind === Track.Kind.Audio) { const a = t.attach(); a.hidden = true; document.body.appendChild(a); } });
-    r.on(RoomEvent.ParticipantAttributesChanged, (_c, p) => { const s = p.attributes?.['lk.agent.state']; if (s) setState(s); });
-    r.on(RoomEvent.Disconnected, () => endCall());
-    r.registerTextStreamHandler('lk.transcription', async (reader, info) => {
-      const who = info.identity === r.localParticipant.identity ? 'user' : 'agent';
-      const seg = reader.info.attributes?.['lk.segment_id'] || reader.info.id;
-      let text = ''; for await (const chunk of reader) { text += chunk; upsertMsg(seg, who, text); }
-    });
-    await r.connect(data.url, data.token);
-    await r.startAudio();
+    if (track.isMuted) await track.unmute();
+    else await track.mute();
+    if (mic === track) micStatus();
+  } catch {
+    $('error').textContent = 'Couldn’t change the microphone. Check your device settings.';
+  } finally { $('mute').disabled = false; }
+};
+$('enableAudio').onclick = async () => {
+  try {
+    await room.startAudio();
+    $('enableAudio').hidden = room.canPlaybackAudio !== false;
+    $('error').textContent = '';
+  }
+  catch { $('error').textContent = 'Allow sound for this site, then try Play audio again.'; }
+};
+function watchRoom(r) {
+  const {RoomEvent:E,Track} = LivekitClient;
+  function on(event,handle) {
+    r.on(event,(...args) => { if (room === r) handle(...args); });
+  }
+  on(E.TrackSubscribed,t => {
+    if (t.kind !== Track.Kind.Audio) return;
+    const el = t.attach();
+    el.hidden = true;
+    document.body.appendChild(el);
+    audio.add(el);
+  });
+  on(E.AudioPlaybackStatusChanged,() => $('enableAudio').hidden = r.canPlaybackAudio);
+  on(E.ActiveSpeakersChanged,speakers => {
+    callerSpeaking = speakers.includes(r.localParticipant);
+    updateSpeaker();
+  });
+  on(E.ParticipantAttributesChanged,(_,p) => {
+    const state = p.attributes?.['lk.agent.state'];
+    if (state) { agentState = state; updateSpeaker(); }
+  });
+  on(E.Reconnecting,() => { reconnecting = true; updateSpeaker(); });
+  on(E.Reconnected,() => { reconnecting = false; updateSpeaker(); });
+  on(E.Disconnected,() => {
+    if (connectedAt) endCall();
+    else release();
+  });
+  r.registerTextStreamHandler('lk.transcription',async (reader,info) => {
+    const user = info.identity === r.localParticipant.identity;
+    const id = reader.info.attributes?.['lk.segment_id'] || reader.info.id;
+    let text = '';
+    for await (const chunk of reader) {
+      if (room !== r) return;
+      if (!connectedAt) { text += chunk; continue; }
+      if (!streaming) { clearTranscript(); streaming = true; }
+      text += chunk;
+      message(id,user,text);
+    }
+  });
+}
+$('start').onclick = async () => {
+  const attempt = ++generation;
+  const label = $('start').querySelector('span');
+  $('start').disabled = true;
+  $('error').textContent = '';
+  label.textContent = 'Allow microphone…';
+  let problem = 'Couldn’t load the voice service. Refresh the page and try again.';
+  try {
+    if (!window.LivekitClient) throw new Error();
+    problem = 'No microphone available. Connect one and check your browser settings.';
+    mic = await LivekitClient.createLocalAudioTrack({echoCancellation:true,noiseSuppression:true,autoGainControl:true});
+    label.textContent = 'Connecting…';
+    problem = 'Couldn’t start a call. Check your connection and try again.';
+    const res = await fetch('/api/session',{method:'POST',signal:AbortSignal.timeout(15000)});
+    if (res.status === 429) problem = 'The demo has reached its call limit. Please try again later.';
+    const session = await res.json();
+    if (!res.ok) {
+      if (res.status === 429 && typeof session.detail === 'string') problem = session.detail;
+      throw new Error();
+    }
+    if (!session.room || !session.key || !session.url || !session.token) throw new Error();
+    connectedAt = null;
+    agentState = '';
+    callerSpeaking = reconnecting = false;
+    const r = new LivekitClient.Room();
+    room = r;
+    watchRoom(r);
+    await r.connect(session.url,session.token);
+    // Autoplay may require a second tap, especially on mobile.
+    try { await r.startAudio(); }
+    catch { $('enableAudio').hidden = false; }
     await r.localParticipant.publishTrack(mic);
-    $('startBtn').hidden = true; $('endBtn').hidden = false;
-    t0 = Date.now(); timer = setInterval(tick, 500); setState('live'); tick();
-  } catch (e) {
-    setState('error', /Permission|NotAllowed/i.test(e.name + e.message) ? 'Microphone access was blocked' : e.message);
-    $('startBtn').disabled = false; room = null;
+    for (const p of r.remoteParticipants?.values() || []) {
+      if (p.attributes?.['lk.agent.state']) agentState = p.attributes['lk.agent.state'];
+    }
+    if (attempt !== generation) return;
+    if (room !== r) throw new Error();
+    callId = session.room;
+    viewKey = session.key;
+    day = lastWriteId = null;
+    replace('grid','');
+    $('days').replaceChildren();
+    delete $('days').dataset.days;
+    $('dayLabel').textContent = 'Loading schedule…';
+    $('steps').replaceChildren();
+    renderResults([],[]);
+    $('empty').hidden = false;
+    clearTranscript();
+    $('waiting').textContent = 'Waiting for the first words…';
+    cards[selected].open = true;
+    displayCall(true);
+    if (r.canPlaybackAudio === false) $('enableAudio').hidden = false;
+    micStatus();
+    connectedAt = Date.now();
+    limit = session.max_call_seconds;
+    timer = setInterval(tick,500);
+    tick();
+    refresh();
+    window.scrollTo(0,0);
+  } catch (err) {
+    if (attempt !== generation) return;
+    release();
+    $('enableAudio').hidden = true;
+    $('error').textContent = /NotAllowed|Permission|SecurityError/i.test(err.name+err.message)
+      ? 'Microphone access was blocked. Allow the microphone in your browser’s site settings, then try again.' : problem;
+    label.textContent = 'Try again';
+    $('start').disabled = false;
   }
 };
-async function endCall() {
-  const r = room; room = null; clearInterval(timer); t0 = null;
-  if (r) await r.disconnect();
-  $('endBtn').hidden = true; $('startBtn').hidden = false; $('startBtn').disabled = false; $('startBtn').textContent = 'Call again';
-  setState('ended', 'The steps stay on the right');
+$('end').onclick = endCall;
+if (callId) {
+  displayCall(false);
+  cards[0].open = false;
 }
-$('endBtn').onclick = endCall;
+refresh();
 </script>
 </body>
 </html>

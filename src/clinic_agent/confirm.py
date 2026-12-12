@@ -44,8 +44,11 @@ SCHEMA = {
 # Only used when the classifier can't answer (timeout, provider error). A plain, unconditional yes in the caller's
 # reply, with nothing that could be a correction or a question. Anything else stays "unclear" (no write). Without it a
 # slow model turned a clear "Yes, that's correct, please go ahead" into a refused write (eval Thu 10 Dec).
-PLAIN_YES = re.compile(r"(yes|yeah|yep|yup|correct|that'?s (right|correct|perfect)|sounds (good|great|perfect)|"
-                       r"(please )?go ahead|perfect|exactly)\b", re.I)
+PLAIN_YES = re.compile(
+    r"(yes|yeah|yep|yup|correct|that'?s (right|correct|perfect)|sounds (good|great|perfect)|"
+    r"(please )?go ahead|perfect|exactly)\b",
+    re.I,
+)
 NOT_PLAIN = re.compile(r"\b(but|wait|actually|no|not|instead|change|rather|hold on|hang on|unless|if|or)\b|\?", re.I)
 
 
@@ -67,7 +70,10 @@ async def classify(action: str, readback: str, reply: str) -> dict:
             out = {"verdict": "unclear", "reason": f"bad output {str(out)[:80]}"}
     except Exception as e:  # any failure means no write
         log.warning("confirm classifier failed: %r", e)
-        out = ({"verdict": "yes", "reason": f"classifier error ({type(e).__name__}); plain yes in the reply"}
-               if plain_yes(reply) else {"verdict": "unclear", "reason": f"classifier error: {type(e).__name__}"})
+        out = (
+            {"verdict": "yes", "reason": f"classifier error ({type(e).__name__}); plain yes in the reply"}
+            if plain_yes(reply)
+            else {"verdict": "unclear", "reason": f"classifier error: {type(e).__name__}"}
+        )
     out["ms"] = round((time.perf_counter() - t) * 1000)
     return out

@@ -21,22 +21,32 @@ CLINIC_TZ = ZoneInfo(os.environ.get("CLINIC_TZ", "America/New_York"))
 EMERGENCY_NUMBER = os.environ.get("EMERGENCY_NUMBER", "911")
 # Spoken by code (not the model) when a red flag is confirmed, then the call ends. No callback promise: the caller
 # must not wait for one instead of calling for help.
-EMERGENCY_LINE = (f"This sounds like it could be a medical emergency. Please hang up and call {EMERGENCY_NUMBER} right "
-                  "away, or go to your nearest emergency room.")
+EMERGENCY_LINE = (
+    f"This sounds like it could be a medical emergency. Please hang up and call {EMERGENCY_NUMBER} right "
+    "away, or go to your nearest emergency room."
+)
 EMERGENCY_LINE_SELF_HARM = " If you're thinking about hurting yourself, you can also call or text 988, any time."
 # Opening hours by weekday (0 = Monday). Lunch 12-1 on weekdays; Saturday mornings only Dr. Mehta works (her
 # Saturday slots are the only ones in the EHR).
 HOURS = {d: [(9, 12), (13, 17)] for d in range(5)} | {5: [(9, 12)]}
 OPEN_DAYS = set(HOURS)
-HOURS_SPOKEN = "Monday to Friday 9 am to 5 pm, closed 12 to 1 for lunch; Saturday 9 am to noon (Dr. Mehta only); closed Sunday"
+HOURS_SPOKEN = (
+    "Monday to Friday 9 am to 5 pm, closed 12 to 1 for lunch; Saturday 9 am to noon (Dr. Mehta only); closed Sunday"
+)
 CLINIC_ADDRESS = "1450 Lakeside Drive, Suite 200, Brookline, Massachusetts 02445"
-CLINIC_ADDRESS_SPOKEN = "fourteen fifty Lakeside Drive, suite two hundred, in Brookline, across from the main entrance of Lakeside Park"
+CLINIC_ADDRESS_SPOKEN = (
+    "fourteen fifty Lakeside Drive, suite two hundred, in Brookline, across from the main entrance of Lakeside Park"
+)
 CLINIC_PHONE = "617 555 0100"
 # A second office that exists but takes no bookings yet: asked about on real calls (a caller near the other office).
-OTHER_OFFICE_SPOKEN = ("a second office at twenty two Station Street near Brookline Village, opening in the spring; it "
-                       "isn't seeing patients yet, so every visit is at Lakeside Drive")
-NEW_PATIENT_PREP = ("bring a photo ID, the insurance card and a list of current medicines, and arrive 15 minutes early "
-                    "to fill in the registration forms")
+OTHER_OFFICE_SPOKEN = (
+    "a second office at twenty two Station Street near Brookline Village, opening in the spring; it "
+    "isn't seeing patients yet, so every visit is at Lakeside Drive"
+)
+NEW_PATIENT_PREP = (
+    "bring a photo ID, the insurance card and a list of current medicines, and arrive 15 minutes early "
+    "to fill in the registration forms"
+)
 SLOT_MINUTES = 30
 MIN_NOTICE_MINUTES = 120  # no bookings that start within 2 hours
 # An appointment that starts within this many hours can't be moved or cancelled by phone: the clinic handles it.
@@ -76,25 +86,131 @@ INSURANCE = {
     "MassHealth": ["masshealth", "mass health", "medicaid"],
 }
 # Medicines the clinic never renews over the phone (controlled substances): the patient needs a visit.
-NO_PHONE_REFILLS = ["oxycodone", "hydrocodone", "percocet", "vicodin", "codeine", "tramadol", "morphine",
-                    "alprazolam", "xanax", "lorazepam", "ativan", "clonazepam", "klonopin", "diazepam", "valium",
-                    "adderall", "amphetamine", "methylphenidate", "ritalin", "vyvanse", "zolpidem", "ambien",
-                    "oxycontin", "norco", "fentanyl", "suboxone", "buprenorphine", "methadone", "temazepam", "concerta",
-                    "focalin", "dexedrine", "lunesta", "eszopiclone", "carisoprodol", "soma", "phentermine"]
+NO_PHONE_REFILLS = [
+    "oxycodone",
+    "hydrocodone",
+    "percocet",
+    "vicodin",
+    "codeine",
+    "tramadol",
+    "morphine",
+    "alprazolam",
+    "xanax",
+    "lorazepam",
+    "ativan",
+    "clonazepam",
+    "klonopin",
+    "diazepam",
+    "valium",
+    "adderall",
+    "amphetamine",
+    "methylphenidate",
+    "ritalin",
+    "vyvanse",
+    "zolpidem",
+    "ambien",
+    "oxycontin",
+    "norco",
+    "fentanyl",
+    "suboxone",
+    "buprenorphine",
+    "methadone",
+    "temazepam",
+    "concerta",
+    "focalin",
+    "dexedrine",
+    "lunesta",
+    "eszopiclone",
+    "carisoprodol",
+    "soma",
+    "phentermine",
+]
 # Medicines the clinic doesn't prescribe at all: a refill request is refused in code, never filed.
-NOT_PRESCRIBED = ["semaglutide", "ozempic", "wegovy", "tirzepatide", "mounjaro", "zepbound", "saxenda", "liraglutide",
-                  "cannabis", "marijuana"]
+NOT_PRESCRIBED = [
+    "semaglutide",
+    "ozempic",
+    "wegovy",
+    "tirzepatide",
+    "mounjaro",
+    "zepbound",
+    "saxenda",
+    "liraglutide",
+    "cannabis",
+    "marijuana",
+]
 # Words that name a plan type, not a carrier: "it's an HMO" says nothing about whether the clinic takes it.
 # Words that never name an insurance company: plan types, "not sure", and the small talk a model may pass by mistake
 # (check_insurance got "I'll take that one." as the carrier and called it not accepted, eval Wed 9 Dec).
-PLAN_WORDS = ["hmo", "ppo", "epo", "pos", "hdhp", "plan", "insurance", "through", "work", "my", "employer", "its", "it",
-              "an", "a", "the", "i", "think", "dont", "know", "not", "sure", "um", "uh", "card", "health",
-              "ill", "take", "that", "this", "one", "yes", "please", "ok", "okay", "is", "with", "from", "have", "got",
-              "me", "works", "go", "ahead", "sounds", "good", "great", "fine", "thanks", "thank", "you"]
+PLAN_WORDS = [
+    "hmo",
+    "ppo",
+    "epo",
+    "pos",
+    "hdhp",
+    "plan",
+    "insurance",
+    "through",
+    "work",
+    "my",
+    "employer",
+    "its",
+    "it",
+    "an",
+    "a",
+    "the",
+    "i",
+    "think",
+    "dont",
+    "know",
+    "not",
+    "sure",
+    "um",
+    "uh",
+    "card",
+    "health",
+    "ill",
+    "take",
+    "that",
+    "this",
+    "one",
+    "yes",
+    "please",
+    "ok",
+    "okay",
+    "is",
+    "with",
+    "from",
+    "have",
+    "got",
+    "me",
+    "works",
+    "go",
+    "ahead",
+    "sounds",
+    "good",
+    "great",
+    "fine",
+    "thanks",
+    "thank",
+    "you",
+]
 # Of those, the words that make an answer about insurance (a plan type, "not sure", "through work"). An answer with
 # none of them ("I'll take that one.") isn't one, and doesn't use up the one ask for the company name.
-PLAN_TYPE_WORDS = ["hmo", "ppo", "epo", "pos", "hdhp", "plan", "insurance", "employer", "work", "card", "health", "sure",
-                   "know"]
+PLAN_TYPE_WORDS = [
+    "hmo",
+    "ppo",
+    "epo",
+    "pos",
+    "hdhp",
+    "plan",
+    "insurance",
+    "employer",
+    "work",
+    "card",
+    "health",
+    "sure",
+    "know",
+]
 # v2 (hill-climb step 1): writes need a code-checked read-back of the exact day + time. 0 reproduces v1.
 READBACK_CHECK = os.environ.get("READBACK_CHECK", "1") == "1"
 # v3 (hill-climb step 2): find_patient refuses a date of birth / phone the caller never said. 0 = v2.

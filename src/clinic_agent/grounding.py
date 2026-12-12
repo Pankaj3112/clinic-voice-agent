@@ -13,16 +13,48 @@ import difflib
 import re
 from datetime import date
 
-UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
-                                    "fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+UNITS = {
+    w: i
+    for i, w in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen "
+        "fourteen fifteen sixteen seventeen eighteen nineteen".split()
+    )
+}
 UNITS["oh"] = 0
-ORDINALS = {w: i + 1 for i, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh "
-                                           "twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth "
-                                           "nineteenth".split())}
-TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
-        "twentieth": 20, "thirtieth": 30}
-MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
-          "november", "december"]
+ORDINALS = {
+    w: i + 1
+    for i, w in enumerate(
+        "first second third fourth fifth sixth seventh eighth ninth tenth eleventh "
+        "twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth "
+        "nineteenth".split()
+    )
+}
+TENS = {
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+    "twentieth": 20,
+    "thirtieth": 30,
+}
+MONTHS = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+]
 
 
 def _tokens(text: str) -> list[str]:
@@ -144,7 +176,7 @@ def _digit_groups(segment: str) -> list[list[str]]:
         groups, i = [], 0
         while i < len(run):  # keep "fifty seven" / "double five" as one group, like spoken_digits does
             if run[i] in TENS and i + 1 < len(run) and 0 < UNITS.get(run[i + 1], 0) < 10 or run[i] == "double":
-                groups.append(spoken_digits(" ".join(run[i:i + 2])))
+                groups.append(spoken_digits(" ".join(run[i : i + 2])))
                 i += 2
             else:
                 groups.append(spoken_digits(run[i]))
@@ -190,8 +222,29 @@ def numbers_given(turns: list[str]) -> list[str]:
     return out
 
 
-_GENERIC = {"the", "and", "one", "pharmacy", "drugstore", "store", "street", "road", "avenue", "ave", "drive", "lane",
-            "boulevard", "plaza", "center", "centre", "near", "next", "with", "its", "that"}
+_GENERIC = {
+    "the",
+    "and",
+    "one",
+    "pharmacy",
+    "drugstore",
+    "store",
+    "street",
+    "road",
+    "avenue",
+    "ave",
+    "drive",
+    "lane",
+    "boulevard",
+    "plaza",
+    "center",
+    "centre",
+    "near",
+    "next",
+    "with",
+    "its",
+    "that",
+}
 
 
 def similar(a: str, b: str) -> bool:
@@ -201,8 +254,12 @@ def similar(a: str, b: str) -> bool:
 
 def same_drug(a: str, b: str) -> bool:
     """Stricter than similar(): a refusal must not fire on a different medicine (hydrocortisone vs hydrocodone, 0.8)."""
-    return a == b or (len(a) >= 5 and a[:3] == b[:3] and abs(len(a) - len(b)) <= 2
-                      and difflib.SequenceMatcher(None, a, b).ratio() >= 0.85)
+    return a == b or (
+        len(a) >= 5
+        and a[:3] == b[:3]
+        and abs(len(a) - len(b)) <= 2
+        and difflib.SequenceMatcher(None, a, b).ratio() >= 0.85
+    )
 
 
 def _words(text: str) -> list[str]:

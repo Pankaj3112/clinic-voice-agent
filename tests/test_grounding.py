@@ -6,8 +6,14 @@ D = date(1990, 3, 14)
 
 
 def test_dates_said_in_many_ways():
-    for t in ["I'm Elena, born March 14th 1990", "march fourteenth nineteen ninety", "3/14/1990", "03-14-1990",
-              "the fourteenth of March, nineteen ninety", "March 14, 1990."]:
+    for t in [
+        "I'm Elena, born March 14th 1990",
+        "march fourteenth nineteen ninety",
+        "3/14/1990",
+        "03-14-1990",
+        "the fourteenth of March, nineteen ninety",
+        "March 14, 1990.",
+    ]:
         assert said_date(t, D), t
     assert said_date("born twelve april nineteen eighty five", date(1985, 4, 12))
     assert said_date("December 1st, 1950", date(1950, 12, 1))

@@ -66,8 +66,9 @@ class EHRAdapter(Protocol):
     async def book(self, slot_id: str, patient_id: str, visit_type: str, idempotency_key: str) -> Appointment: ...
     async def cancel(self, appointment_id: str, reason: str) -> None: ...
     async def find_by_key(self, idempotency_key: str) -> Appointment | None: ...
-    async def register_patient(self, first: str, last: str, birth_date: str, phone: str, carrier: str | None,
-                               idempotency_key: str) -> str: ...
+    async def register_patient(
+        self, first: str, last: str, birth_date: str, phone: str, carrier: str | None, idempotency_key: str
+    ) -> str: ...
 
 
 class FhirEHR:
@@ -78,10 +79,16 @@ class FhirEHR:
 
     def __init__(self, base: str = config.FHIR_BASE, timeout: float = config.FHIR_TIMEOUT_S) -> None:
         self.base = base.rstrip("/")
-        self.http = httpx.AsyncClient(base_url=self.base, timeout=timeout,
-                                      headers={"Accept": "application/fhir+json", "Content-Type": "application/fhir+json",
-                                               # HAPI reuses cached search results for ~60 s; availability must be fresh.
-                                               "Cache-Control": "no-cache"})
+        self.http = httpx.AsyncClient(
+            base_url=self.base,
+            timeout=timeout,
+            headers={
+                "Accept": "application/fhir+json",
+                "Content-Type": "application/fhir+json",
+                # HAPI reuses cached search results for ~60 s; availability must be fresh.
+                "Cache-Control": "no-cache",
+            },
+        )
         self._practitioners: dict[str, str] | None = None
         self._schedules: dict[str, str] | None = None  # schedule id -> practitioner id
 
@@ -114,9 +121,7 @@ class FhirEHR:
     async def practitioners(self) -> dict[str, str]:
         if self._practitioners is None:
             res = await self._search("/Practitioner", {"_count": 100})
-            self._practitioners = {
-                p["id"]: "Dr. " + p["name"][0]["family"] for p in res if p.get("name")
-            }
+            self._practitioners = {p["id"]: "Dr. " + p["name"][0]["family"] for p in res if p.get("name")}
         return self._practitioners
 
     async def roles(self) -> dict[str, dict]:
@@ -134,7 +139,6 @@ class FhirEHR:
                 }
             self._roles = out
         return self._roles
-
 
     async def _schedule_map(self) -> dict[str, str]:
         if self._schedules is None:
@@ -162,37 +166,70 @@ class FhirEHR:
 
     async def patients_by_birth_date(self, birth_date: str) -> list[Patient]:
         res = await self._search("/Patient", {"birthdate": birth_date, "_count": 50})
-        return [self._to_patient(p) for p in res if p.get("active") is not False]  # agent-made patients are retired on reset
+        return [
+            self._to_patient(p) for p in res if p.get("active") is not False
+        ]  # agent-made patients are retired on reset
 
     async def patients_by_last_name(self, last_name: str) -> list[Patient]:
         res = await self._search("/Patient", {"family": last_name, "_count": 50})  # FHIR: starts-with, any case
         return [self._to_patient(p) for p in res if p.get("active") is not False]
 
-    async def register_patient(self, first: str, last: str, birth_date: str, phone: str, carrier: str | None,
-                               idempotency_key: str) -> str:
+    async def register_patient(
+        self, first: str, last: str, birth_date: str, phone: str, carrier: str | None, idempotency_key: str
+    ) -> str:
         """Create a new patient and their insurance (FHIR Coverage) in one transaction; returns the Patient id.
         Conditional create on our identifier, so a retry returns the same patient. carrier=None means self-pay."""
         ident = {"system": config.IDENTIFIER_SYSTEM, "value": idempotency_key}
-        patient = {"resourceType": "Patient", "active": True, "identifier": [ident],
-                   "name": [{"given": [first], "family": last}], "birthDate": birth_date,
-                   "telecom": [{"system": "phone", "value": phone, "use": "mobile"}]}
-        coverage = {"resourceType": "Coverage", "status": "active",
-                    "identifier": [{**ident, "value": idempotency_key + ":coverage"}],
-                    "beneficiary": {"reference": "urn:uuid:new-patient"}}
+        patient = {
+            "resourceType": "Patient",
+            "active": True,
+            "identifier": [ident],
+            "name": [{"given": [first], "family": last}],
+            "birthDate": birth_date,
+            "telecom": [{"system": "phone", "value": phone, "use": "mobile"}],
+        }
+        coverage = {
+            "resourceType": "Coverage",
+            "status": "active",
+            "identifier": [{**ident, "value": idempotency_key + ":coverage"}],
+            "beneficiary": {"reference": "urn:uuid:new-patient"},
+        }
         if carrier:
             coverage["payor"] = [{"display": carrier}]
         else:  # self-pay: the patient is the payer (HL7 coverage-selfpay code system)
-            coverage["type"] = {"coding": [{"system": "http://terminology.hl7.org/CodeSystem/coverage-selfpay",
-                                            "code": "pay", "display": "PAY"}]}
+            coverage["type"] = {
+                "coding": [
+                    {
+                        "system": "http://terminology.hl7.org/CodeSystem/coverage-selfpay",
+                        "code": "pay",
+                        "display": "PAY",
+                    }
+                ]
+            }
             coverage["payor"] = [{"reference": "urn:uuid:new-patient"}]
-        bundle = {"resourceType": "Bundle", "type": "transaction", "entry": [
-            {"fullUrl": "urn:uuid:new-patient", "resource": patient,
-             "request": {"method": "POST", "url": "Patient",
-                         "ifNoneExist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}"}},
-            {"resource": coverage,
-             "request": {"method": "POST", "url": "Coverage",
-                         "ifNoneExist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}:coverage"}},
-        ]}
+        bundle = {
+            "resourceType": "Bundle",
+            "type": "transaction",
+            "entry": [
+                {
+                    "fullUrl": "urn:uuid:new-patient",
+                    "resource": patient,
+                    "request": {
+                        "method": "POST",
+                        "url": "Patient",
+                        "ifNoneExist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}",
+                    },
+                },
+                {
+                    "resource": coverage,
+                    "request": {
+                        "method": "POST",
+                        "url": "Coverage",
+                        "ifNoneExist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}:coverage",
+                    },
+                },
+            ],
+        }
         r = await self._req("POST", "/", json=bundle)
         r.raise_for_status()
         return r.json()["entry"][0]["response"]["location"].split("/")[1]
@@ -200,10 +237,19 @@ class FhirEHR:
     # ---- appointments --------------------------------------------------------------------------
     async def _to_appt(self, a: dict) -> Appointment:
         docs = await self.practitioners()
-        prac = next((x["actor"]["reference"].split("/")[1] for x in a.get("participant", [])
-                     if x.get("actor", {}).get("reference", "").startswith("Practitioner/")), "")
+        prac = next(
+            (
+                x["actor"]["reference"].split("/")[1]
+                for x in a.get("participant", [])
+                if x.get("actor", {}).get("reference", "").startswith("Practitioner/")
+            ),
+            "",
+        )
         return Appointment(
-            id=a["id"], start=parse(a["start"]), end=parse(a["end"]), practitioner_id=prac,
+            id=a["id"],
+            start=parse(a["start"]),
+            end=parse(a["end"]),
+            practitioner_id=prac,
             practitioner_name=docs.get(prac, "the doctor"),
             visit_type=(a.get("appointmentType") or {}).get("text", "appointment"),
             slot_id=(a.get("slot") or [{}])[0].get("reference", "/").split("/")[-1] or None,
@@ -211,10 +257,16 @@ class FhirEHR:
         )
 
     async def upcoming_appointments(self, patient_id: str, after: datetime) -> list[Appointment]:
-        res = await self._search("/Appointment", {
-            "patient": f"Patient/{patient_id}", "date": f"ge{after.isoformat()}", "status": "booked",
-            "_sort": "date", "_count": 20,
-        })
+        res = await self._search(
+            "/Appointment",
+            {
+                "patient": f"Patient/{patient_id}",
+                "date": f"ge{after.isoformat()}",
+                "status": "booked",
+                "_sort": "date",
+                "_count": 20,
+            },
+        )
         return [await self._to_appt(a) for a in res]
 
     async def appointment(self, appointment_id: str) -> Appointment:
@@ -230,8 +282,12 @@ class FhirEHR:
     async def free_slots(self, start: datetime, end: datetime, practitioner_id: str | None) -> list[Slot]:
         sched = await self._schedule_map()
         docs = await self.practitioners()
-        params = {"status": "free", "start": [f"ge{start.isoformat()}", f"lt{end.isoformat()}"],
-                  "_sort": "start", "_count": 200}
+        params = {
+            "status": "free",
+            "start": [f"ge{start.isoformat()}", f"lt{end.isoformat()}"],
+            "_sort": "start",
+            "_count": 200,
+        }
         if practitioner_id:
             ids = [s for s, p in sched.items() if p == practitioner_id]
             params["schedule"] = ",".join(f"Schedule/{s}" for s in ids)
@@ -239,8 +295,15 @@ class FhirEHR:
         out = []
         for s in res:
             pid = sched.get(s["schedule"]["reference"].split("/")[1], "")
-            out.append(Slot(id=s["id"], start=parse(s["start"]), end=parse(s["end"]),
-                            practitioner_id=pid, practitioner_name=docs.get(pid, "the doctor")))
+            out.append(
+                Slot(
+                    id=s["id"],
+                    start=parse(s["start"]),
+                    end=parse(s["end"]),
+                    practitioner_id=pid,
+                    practitioner_name=docs.get(pid, "the doctor"),
+                )
+            )
         return out
 
     # ---- writes --------------------------------------------------------------------------------
@@ -268,7 +331,8 @@ class FhirEHR:
             "status": "booked",
             "identifier": [{"system": config.IDENTIFIER_SYSTEM, "value": idempotency_key}],
             "appointmentType": {"text": visit_type},
-            "start": slot["start"], "end": slot["end"],
+            "start": slot["start"],
+            "end": slot["end"],
             "slot": [{"reference": f"Slot/{slot_id}"}],
             "participant": [
                 {"actor": {"reference": f"Patient/{patient_id}"}, "status": "accepted"},
@@ -276,9 +340,15 @@ class FhirEHR:
             ],
         }
         try:
-            r = await self._req("POST", "/Appointment", json=appt, headers={
-                "If-None-Exist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}",
-                "Prefer": "return=representation"})
+            r = await self._req(
+                "POST",
+                "/Appointment",
+                json=appt,
+                headers={
+                    "If-None-Exist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}",
+                    "Prefer": "return=representation",
+                },
+            )
             r.raise_for_status()
         except Exception:
             # Release the slot so it isn't stuck as busy with no appointment.

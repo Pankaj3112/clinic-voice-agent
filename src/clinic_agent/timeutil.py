@@ -80,8 +80,10 @@ def calendar_block(ref: datetime | None = None) -> str:
     ref = (ref or now()).astimezone(config.CLINIC_TZ)
     today = ref.date()
     monday = today - timedelta(days=today.weekday())
-    lines = [f"Today is {ref:%A %-d %B %Y}, {spoken_time(ref)} clinic time ({config.CLINIC_TZ.key}).",
-             "Calendar (copy dates from here; never work dates out yourself):"]
+    lines = [
+        f"Today is {ref:%A %-d %B %Y}, {spoken_time(ref)} clinic time ({config.CLINIC_TZ.key}).",
+        "Calendar (copy dates from here; never work dates out yourself):",
+    ]
     labels = ["This week", "Next week", "Week after next"]
     for w, label in enumerate(labels):
         days = []

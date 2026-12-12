@@ -77,8 +77,10 @@ class Store:
         return dict(r) if r else None
 
     def set_verified(self, call_id: str, patient_id: str, first_name: str) -> None:
-        self._x("UPDATE calls SET patient_id=?, patient_first_name=?, needs_phone=0 WHERE call_id=?",
-                (patient_id, first_name, call_id))
+        self._x(
+            "UPDATE calls SET patient_id=?, patient_first_name=?, needs_phone=0 WHERE call_id=?",
+            (patient_id, first_name, call_id),
+        )
 
     def add_verify_failure(self, call_id: str) -> int:
         self._x("UPDATE calls SET verify_failures = verify_failures + 1 WHERE call_id=?", (call_id,))
@@ -99,12 +101,16 @@ class Store:
         """Same object -> same label within a call; new objects get the next number."""
         row = self._x("SELECT label FROM labels WHERE call_id=? AND kind=? AND ref=?", (call_id, kind, ref)).fetchone()
         if row:
-            self._x("UPDATE labels SET data=? WHERE call_id=? AND label=?", (json.dumps(data, default=str), call_id, row[0]))
+            self._x(
+                "UPDATE labels SET data=? WHERE call_id=? AND label=?", (json.dumps(data, default=str), call_id, row[0])
+            )
             return row[0]
         n = self._x("SELECT COUNT(*) FROM labels WHERE call_id=? AND kind=?", (call_id, kind)).fetchone()[0] + 1
         label = f"{prefix}{n}"
-        self._x("INSERT INTO labels VALUES (?, ?, ?, ?, ?, ?)",
-                (call_id, label, kind, ref, json.dumps(data, default=str), time.time()))
+        self._x(
+            "INSERT INTO labels VALUES (?, ?, ?, ?, ?, ?)",
+            (call_id, label, kind, ref, json.dumps(data, default=str), time.time()),
+        )
         return label
 
     def label(self, call_id: str, label: str) -> dict | None:
@@ -120,17 +126,31 @@ class Store:
         return [{**dict(r), "data": json.loads(r["data"])} for r in rows]
 
     def yes_used(self, call_id: str, turn: str) -> bool:
-        return self._x("SELECT 1 FROM labels WHERE call_id=? AND kind='yes' AND ref=?", (call_id, turn)).fetchone() is not None
+        return (
+            self._x("SELECT 1 FROM labels WHERE call_id=? AND kind='yes' AND ref=?", (call_id, turn)).fetchone()
+            is not None
+        )
 
     def mark_yes(self, call_id: str, turn: str, action: str) -> None:
-        self._x("INSERT OR IGNORE INTO labels VALUES (?, ?, 'yes', ?, ?, ?)",
-                (call_id, f"YES-{turn}", turn, json.dumps({"action": action}), time.time()))
+        self._x(
+            "INSERT OR IGNORE INTO labels VALUES (?, ?, 'yes', ?, ?, ?)",
+            (call_id, f"YES-{turn}", turn, json.dumps({"action": action}), time.time()),
+        )
 
     # ---- audit, tasks, transcript ----------------------------------------------------------------
     def audit(self, call_id: str, tool: str, args: dict, result: dict, ms: int) -> None:
-        self._x("INSERT INTO audit (at, call_id, tool, args, result, status, ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (time.time(), call_id, tool, json.dumps(args, default=str), json.dumps(result, default=str),
-                 str(result.get("status", "")), ms))
+        self._x(
+            "INSERT INTO audit (at, call_id, tool, args, result, status, ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                time.time(),
+                call_id,
+                tool,
+                json.dumps(args, default=str),
+                json.dumps(result, default=str),
+                str(result.get("status", "")),
+                ms,
+            ),
+        )
 
     def audit_log(self, call_id: str | None = None, limit: int = 100) -> list[dict]:
         if call_id:
@@ -144,16 +164,21 @@ class Store:
             out.append(d)
         return out
 
-    def add_task(self, call_id: str, kind: str, reason: str, summary: str, patient_id: str | None,
-                 urgent: bool = False) -> int:
-        cur = self._x("INSERT INTO tasks (at, call_id, kind, reason, summary, patient_id, urgent) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                      (time.time(), call_id, kind, reason, summary, patient_id, int(urgent)))
+    def add_task(
+        self, call_id: str, kind: str, reason: str, summary: str, patient_id: str | None, urgent: bool = False
+    ) -> int:
+        cur = self._x(
+            "INSERT INTO tasks (at, call_id, kind, reason, summary, patient_id, urgent) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (time.time(), call_id, kind, reason, summary, patient_id, int(urgent)),
+        )
         return cur.lastrowid
 
     def update_task(self, task_id: int, more: str, urgent: bool) -> None:
         """Same request again on the same call: add the new detail to the task instead of a duplicate."""
-        self._x("UPDATE tasks SET summary = summary || ' ' || ?, urgent = MAX(urgent, ?) WHERE id=?",
-                (more, int(urgent), task_id))
+        self._x(
+            "UPDATE tasks SET summary = summary || ' ' || ?, urgent = MAX(urgent, ?) WHERE id=?",
+            (more, int(urgent), task_id),
+        )
 
     def call_tasks(self, call_id: str) -> list[dict]:
         return [dict(r) for r in self._x("SELECT * FROM tasks WHERE call_id=? ORDER BY id", (call_id,)).fetchall()]
@@ -162,7 +187,9 @@ class Store:
         return [dict(r) for r in self._x("SELECT * FROM tasks ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]
 
     def add_transcript(self, call_id: str, role: str, text: str) -> None:
-        self._x("INSERT INTO transcript (at, call_id, role, text) VALUES (?, ?, ?, ?)", (time.time(), call_id, role, text))
+        self._x(
+            "INSERT INTO transcript (at, call_id, role, text) VALUES (?, ?, ?, ?)", (time.time(), call_id, role, text)
+        )
 
     def transcript(self, call_id: str) -> list[dict]:
         return [dict(r) for r in self._x("SELECT * FROM transcript WHERE call_id=? ORDER BY id", (call_id,)).fetchall()]

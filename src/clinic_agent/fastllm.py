@@ -39,10 +39,13 @@ async def _via_openrouter(prompt: str, schema: dict, name: str) -> str:
     if _openrouter is None:
         _openrouter = AsyncOpenAI(base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"])
     resp = await _openrouter.chat.completions.create(
-        model=config.OPENROUTER_CONFIRM_MODEL, temperature=0,
+        model=config.OPENROUTER_CONFIRM_MODEL,
+        temperature=0,
         messages=[{"role": "user", "content": prompt}],
-        response_format={"type": "json_schema",
-                         "json_schema": {"name": name, "strict": True, "schema": {**schema, "additionalProperties": False}}},
+        response_format={
+            "type": "json_schema",
+            "json_schema": {"name": name, "strict": True, "schema": {**schema, "additionalProperties": False}},
+        },
         extra_body={"reasoning": {"effort": "minimal"}, "provider": {"order": ["google-ai-studio", "google-vertex"]}},
     )
     return resp.choices[0].message.content
@@ -51,8 +54,12 @@ async def _via_openrouter(prompt: str, schema: dict, name: str) -> str:
 async def _via_vertex(prompt: str, schema: dict) -> str:
     from google.genai import types
 
-    cfg = types.GenerateContentConfig(temperature=0, response_mime_type="application/json", response_schema=schema,
-                                      thinking_config=types.ThinkingConfig(thinking_level="minimal"))
+    cfg = types.GenerateContentConfig(
+        temperature=0,
+        response_mime_type="application/json",
+        response_schema=schema,
+        thinking_config=types.ThinkingConfig(thinking_level="minimal"),
+    )
     resp = await _vertex_client().aio.models.generate_content(model=config.CONFIRM_MODEL, contents=prompt, config=cfg)
     return resp.text
 

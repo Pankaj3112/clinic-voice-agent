@@ -44,9 +44,11 @@ SCHEMA = {
 
 
 def document() -> str:
-    settings = (f"Clinic: {config.CLINIC_NAME}\nAddress: {config.CLINIC_ADDRESS_SPOKEN}\nOther office: "
-                f"{config.OTHER_OFFICE_SPOKEN}\nPhone: {config.CLINIC_PHONE}\nOpening hours: {config.HOURS_SPOKEN}\n"
-                f"New patients: {config.NEW_PATIENT_PREP}\nRefill requests are usually handled {config.REFILL_WINDOW}.\n\n")
+    settings = (
+        f"Clinic: {config.CLINIC_NAME}\nAddress: {config.CLINIC_ADDRESS_SPOKEN}\nOther office: "
+        f"{config.OTHER_OFFICE_SPOKEN}\nPhone: {config.CLINIC_PHONE}\nOpening hours: {config.HOURS_SPOKEN}\n"
+        f"New patients: {config.NEW_PATIENT_PREP}\nRefill requests are usually handled {config.REFILL_WINDOW}.\n\n"
+    )
     return settings + re.sub(r"<!--.*?-->\s*", "", DOC.read_text(), flags=re.S)
 
 
@@ -55,8 +57,9 @@ async def search(question: str) -> dict:
     doesn't say" (the agent says it can't check right now instead)."""
     t = time.perf_counter()
     try:
-        out = await fastllm.json_call(PROMPT.format(doc=document(), question=json.dumps(question)), SCHEMA, "kb",
-                                      budget_s=3.0)
+        out = await fastllm.json_call(
+            PROMPT.format(doc=document(), question=json.dumps(question)), SCHEMA, "kb", budget_s=3.0
+        )
         out = {"found": bool(out.get("found")) and bool(out.get("answer", "").strip()), "answer": out.get("answer", "")}
     except Exception as e:
         log.warning("kb search failed: %r", e)

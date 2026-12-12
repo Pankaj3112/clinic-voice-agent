@@ -27,7 +27,13 @@ def test_red_flags_are_caught():
 
 
 def test_routine_calls_are_not_candidates():
-    for t in ["I'd like to move my appointment to Tuesday", "Can I take ibuprofen with my blood pressure medicine?",
-              "My son has an ear infection", "I need to go over my blood test results", "I'm Elena, born March 14th 1990",
-              "I've had a fever and a bad cough since yesterday", "my blood sugar is a lot higher this week"]:
+    for t in [
+        "I'd like to move my appointment to Tuesday",
+        "Can I take ibuprofen with my blood pressure medicine?",
+        "My son has an ear infection",
+        "I need to go over my blood test results",
+        "I'm Elena, born March 14th 1990",
+        "I've had a fever and a bad cough since yesterday",
+        "my blood sugar is a lot higher this week",
+    ]:
         assert red_flags(t) == [], t

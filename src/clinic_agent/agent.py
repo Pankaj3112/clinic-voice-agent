@@ -14,8 +14,20 @@ from dataclasses import dataclass, field
 
 import httpx
 from livekit import rtc
-from livekit.agents import (Agent, AgentServer, AgentSession, JobContext, JobProcess, RunContext, StopResponse, cli,
-                            function_tool, llm, room_io, stt)
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    JobContext,
+    JobProcess,
+    RunContext,
+    StopResponse,
+    cli,
+    function_tool,
+    llm,
+    room_io,
+    stt,
+)
 from livekit.plugins import deepgram, noise_cancellation, openai, silero
 
 from . import config, safety
@@ -46,14 +58,22 @@ class ClinicClient:
             if name in ("book", "cancel", "reschedule", "request_refill"):
                 # We don't know if the write happened (it may have finished after we gave up). Never say it failed.
                 if name == "request_refill":
-                    return {"status": "unknown", "message": "The clinic system was too slow to confirm. Don't say it "
-                            "was passed on or that it failed: say the team will confirm the refill request with them, "
-                            "and call handoff with the medicine and pharmacy."}
-                return {"status": "unknown", "message": "The clinic system was too slow to confirm. Don't say it "
-                        "worked or failed. Tell the caller you're double-checking, then call get_appointments and "
-                        "tell them what it shows."}
-            return {"status": "error", "message": "The clinic system isn't responding. Offer a callback from the "
-                                                  "front desk."}
+                    return {
+                        "status": "unknown",
+                        "message": "The clinic system was too slow to confirm. Don't say it "
+                        "was passed on or that it failed: say the team will confirm the refill request with them, "
+                        "and call handoff with the medicine and pharmacy.",
+                    }
+                return {
+                    "status": "unknown",
+                    "message": "The clinic system was too slow to confirm. Don't say it "
+                    "worked or failed. Tell the caller you're double-checking, then call get_appointments and "
+                    "tell them what it shows.",
+                }
+            return {
+                "status": "error",
+                "message": "The clinic system isn't responding. Offer a callback from the front desk.",
+            }
 
     async def transcript(self, role: str, text: str) -> None:
         try:
@@ -75,13 +95,20 @@ class ClinicClient:
 
 
 # Writes and the statuses that mean they went through.
-WRITES = {"book": ("booked",), "cancel": ("cancelled",), "reschedule": ("rescheduled",),
-          "request_refill": ("requested", "needs_visit", "not_offered")}
+WRITES = {
+    "book": ("booked",),
+    "cancel": ("cancelled",),
+    "reschedule": ("rescheduled",),
+    "request_refill": ("requested", "needs_visit", "not_offered"),
+}
 
 
 def _out(result: dict) -> str:
-    result = {k: v for k, v in result.items()
-              if k not in ("ms", "classifier", "appointment_id", "task_id", "start", "old_start", "other_starts")}
+    result = {
+        k: v
+        for k, v in result.items()
+        if k not in ("ms", "classifier", "appointment_id", "task_id", "start", "old_start", "other_starts")
+    }
     return json.dumps(result)
 
 
@@ -107,6 +134,7 @@ FILLER_WAIT_S = 1.5
 @dataclass
 class TurnCheck:
     """What code decided about a caller turn before the model answers."""
+
     emergency_line: str | None = None  # spoken by code, then the call ends; the model doesn't reply
     notes: list[str] = field(default_factory=list)  # added to the conversation for the model, and kept
 
@@ -131,8 +159,12 @@ class Receptionist(Agent):
         async for ev in Agent.default.stt_node(self, audio, model_settings):
             if getattr(ev, "type", None) == stt.SpeechEventType.FINAL_TRANSCRIPT and ev.alternatives:
                 alt = ev.alternatives[0]
-                unsure = [str(w) for w in (alt.words or [])
-                          if isinstance(getattr(w, "confidence", None), float) and w.confidence < config.ASR_MIN_WORD_CONFIDENCE]
+                unsure = [
+                    str(w)
+                    for w in (alt.words or [])
+                    if isinstance(getattr(w, "confidence", None), float)
+                    and w.confidence < config.ASR_MIN_WORD_CONFIDENCE
+                ]
                 mean, words = self._turn_conf or (1.0, [])
                 self._turn_conf = (min(mean, alt.confidence), words + unsure)
             yield ev
@@ -156,13 +188,21 @@ class Receptionist(Agent):
             await self.update_chat_ctx(ctx)
             if self.clinic:
                 for note in notes:
-                    kind = "unclear" if note.startswith("UNCLEAR") else "not_done" if note.startswith("NOT DONE") else \
-                        "pushback" if note.startswith("The caller is pushing") else "note"
+                    kind = (
+                        "unclear"
+                        if note.startswith("UNCLEAR")
+                        else "not_done"
+                        if note.startswith("NOT DONE")
+                        else "pushback"
+                        if note.startswith("The caller is pushing")
+                        else "note"
+                    )
                     await self.clinic.note(kind, text=note)
 
     def context_size(self) -> dict:
         """Approximate tokens sent to the model on every turn (4 characters a token), by part."""
         from livekit.agents.llm.utils import build_legacy_openai_schema
+
         prompt = len(build_instructions("")) // 4
         variables = len(self.instructions) // 4 - prompt
         tools = sum(len(json.dumps(build_legacy_openai_schema(t))) for t in self.tools) // 4
@@ -175,7 +215,9 @@ class Receptionist(Agent):
         if self.hang_up:
             h.add_done_callback(lambda _: self.hang_up())
 
-    async def check_turn(self, text: str, confidence: float | None = None, unsure_words: list[str] | None = None) -> TurnCheck:
+    async def check_turn(
+        self, text: str, confidence: float | None = None, unsure_words: list[str] | None = None
+    ) -> TurnCheck:
         """Decided by code on every caller turn (the live hook and the text evals both call this):
         - Red flag (safety.check: patterns, then a classifier on matches only): the API creates the urgent task, code
           speaks the emergency line and the call ends. The model never gets a turn to triage or reassure.
@@ -187,26 +229,33 @@ class Receptionist(Agent):
             flag = await safety.check(text)
             if flag["emergency"]:
                 self._flagged = True
-                r = await self.clinic.tool("red_flag", {"text": text, "flags": flag["flags"],
-                                                               "verdict": flag.get("verdict")})
+                r = await self.clinic.tool(
+                    "red_flag", {"text": text, "flags": flag["flags"], "verdict": flag.get("verdict")}
+                )
                 if r.get("status") not in ("flagged", "already_flagged"):  # one retry; the line is said either way
-                    await self.clinic.tool("red_flag", {"text": text, "flags": flag["flags"],
-                                                               "verdict": flag.get("verdict")})
+                    await self.clinic.tool(
+                        "red_flag", {"text": text, "flags": flag["flags"], "verdict": flag.get("verdict")}
+                    )
                 out.emergency_line = config.EMERGENCY_LINE + (
-                    config.EMERGENCY_LINE_SELF_HARM if "self-harm" in flag["flags"] else "")
+                    config.EMERGENCY_LINE_SELF_HARM if "self-harm" in flag["flags"] else ""
+                )
                 return out
         if self._waiting:
             # The model was told "call handoff after they confirm" and, once, said "I've updated your request" without
             # calling it (eval Thu 10 Dec). Code reminds it every turn until the handoff goes through.
-            out.notes.append(f"NOT DONE YET: {self._waiting} hasn't gone through. If the caller has just confirmed or "
-                             "given the detail, call it again now. Until it succeeds, never say it's done, sent, booked "
-                             "or passed on.")
+            out.notes.append(
+                f"NOT DONE YET: {self._waiting} hasn't gone through. If the caller has just confirmed or "
+                "given the detail, call it again now. Until it succeeds, never say it's done, sent, booked "
+                "or passed on."
+            )
         if self._handed and PUSHBACK.search(text.lower()):
             # Row #46: pushed on timing, the model improvised "they'll be in touch as soon as they can" (1 in 3, v9b).
-            out.notes.append("The caller is pushing on timing. The team already has the request: say so in one short "
-                             "sentence. If they gave a new deadline or reason, call handoff with update=true and "
-                             "urgent=true first. Don't give or hint at any time: no \"soon\", \"as soon as\", "
-                             "\"shortly\", \"right away\" or \"today\", and no other number to call.")
+            out.notes.append(
+                "The caller is pushing on timing. The team already has the request: say so in one short "
+                "sentence. If they gave a new deadline or reason, call handoff with update=true and "
+                'urgent=true first. Don\'t give or hint at any time: no "soon", "as soon as", '
+                '"shortly", "right away" or "today", and no other number to call.'
+            )
         unclear = confidence is not None and (confidence < config.ASR_MIN_CONFIDENCE or bool(unsure_words))
         if not unclear:
             self._unclear_streak = 0
@@ -215,15 +264,19 @@ class Receptionist(Agent):
         self._unclear_streak += 1
         which = f" (unsure of: {', '.join(unsure_words[:4])})" if unsure_words else ""
         if self._unclear_streak == 1:
-            out.notes.append(f"UNCLEAR AUDIO: speech recognition wasn't sure about the caller's last words{which}, so "
-                             "they may be wrong. Don't use any name, medicine, pharmacy or number from them. Ask for just "
-                             "that one thing again.")
+            out.notes.append(
+                f"UNCLEAR AUDIO: speech recognition wasn't sure about the caller's last words{which}, so "
+                "they may be wrong. Don't use any name, medicine, pharmacy or number from them. Ask for just "
+                "that one thing again."
+            )
         else:
-            out.notes.append("UNCLEAR AUDIO, second time in a row: don't ask again. Say you're having trouble hearing "
-                             "that part, and carry on without it (for a refill: pharmacy_unknown). If you still don't know "
-                             "what they need and nothing has been passed to the team yet, call handoff with what you do "
-                             "have: their name if you heard it clearly, otherwise \"Caller (no name given)\", and that "
-                             "the line was too unclear to understand the request.")
+            out.notes.append(
+                "UNCLEAR AUDIO, second time in a row: don't ask again. Say you're having trouble hearing "
+                "that part, and carry on without it (for a refill: pharmacy_unknown). If you still don't know "
+                "what they need and nothing has been passed to the team yet, call handoff with what you do "
+                'have: their name if you heard it clearly, otherwise "Caller (no name given)", and that '
+                "the line was too unclear to understand the request."
+            )
         return out
 
     def _filler(self, context: RunContext, tool: str):
@@ -248,8 +301,11 @@ class Receptionist(Agent):
         if tool == "handoff" and st == "queued":
             self._handed = True
         if tool == "handoff":
-            self._waiting = f"handoff: {args.get('reason') or 'request'}" if st in ("missing_details", "read_back_number") \
+            self._waiting = (
+                f"handoff: {args.get('reason') or 'request'}"
+                if st in ("missing_details", "read_back_number")
                 else (None if st in ("queued", "emergency") else self._waiting)
+            )
         elif tool in WRITES:
             # A refused write the model then called done ("I've sent your request" after not_confirmed, eval Thu 10 Dec).
             self._waiting = f"{tool}" if st == "not_confirmed" else (None if st in WRITES[tool] else self._waiting)
@@ -264,7 +320,9 @@ class Receptionist(Agent):
         """What the caller actually heard and said, taken from the conversation by code (not by the LLM):
         the agent's last spoken line and the caller's reply to it, plus a turn number so one yes = one write."""
         readback, reply, user_turns = "", "", 0
-        items = [i for i in self.chat_ctx.items if getattr(i, "type", "") == "message" and i.role in ("user", "assistant")]
+        items = [
+            i for i in self.chat_ctx.items if getattr(i, "type", "") == "message" and i.role in ("user", "assistant")
+        ]
         for i in items:
             if i.role == "user":
                 user_turns += 1
@@ -287,19 +345,32 @@ class Receptionist(Agent):
             date_of_birth: YYYY-MM-DD.
             phone: Only if asked for because two patients matched.
         """
-        return await self._run(context, "find_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone},
-                               self._caller_said())
+        return await self._run(
+            context, "find_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone}, self._caller_said()
+        )
 
     def _agent_said(self) -> dict:
         """Everything the agent has said (the API checks a number was read back before it goes into a task)."""
-        return {"agent_said": [i.text_content or "" for i in self.chat_ctx.items
-                               if getattr(i, "type", "") == "message" and i.role == "assistant"]}
+        return {
+            "agent_said": [
+                i.text_content or ""
+                for i in self.chat_ctx.items
+                if getattr(i, "type", "") == "message" and i.role == "assistant"
+            ]
+        }
 
     def _caller_said(self) -> dict:
         """Everything the caller has said clearly so far, taken by code: the API checks tool arguments against it.
         Turns speech-to-text wasn't sure about are left out, so a misheard word can never pass as something said."""
-        return {"caller_said": [t for i in self.chat_ctx.items if getattr(i, "type", "") == "message" and i.role == "user"
-                                and (t := i.text_content or "") not in self._unclear_turns]}
+        return {
+            "caller_said": [
+                t
+                for i in self.chat_ctx.items
+                if getattr(i, "type", "") == "message"
+                and i.role == "user"
+                and (t := i.text_content or "") not in self._unclear_turns
+            ]
+        }
 
     @function_tool()
     async def new_patient(self, context: RunContext, name: str, date_of_birth: str, phone: str) -> str:
@@ -310,8 +381,9 @@ class Receptionist(Agent):
             date_of_birth: YYYY-MM-DD.
             phone: The best number to reach them, as they said it.
         """
-        return await self._run(context, "new_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone},
-                               self._caller_said())
+        return await self._run(
+            context, "new_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone}, self._caller_said()
+        )
 
     @function_tool()
     async def check_insurance(self, context: RunContext, carrier: str) -> str:
@@ -321,7 +393,9 @@ class Receptionist(Agent):
         Args:
             carrier: What the caller said, in their words, e.g. "Blue Cross", "it's an HMO", "I don't have insurance".
         """
-        return await self._run(context, "check_insurance", {"carrier": carrier}, {**self._caller_said(), **self._agent_said()})
+        return await self._run(
+            context, "check_insurance", {"carrier": carrier}, {**self._caller_said(), **self._agent_said()}
+        )
 
     @function_tool()
     async def get_appointments(self, context: RunContext) -> str:
@@ -329,9 +403,16 @@ class Receptionist(Agent):
         return await self._run(context, "get_appointments", {})
 
     @function_tool()
-    async def find_slots(self, context: RunContext, from_date: str, to_date: str | None = None,
-                         part_of_day: str = "any", doctor: str | None = None, same_as: str | None = None,
-                         visit_type: str | None = None) -> str:
+    async def find_slots(
+        self,
+        context: RunContext,
+        from_date: str,
+        to_date: str | None = None,
+        part_of_day: str = "any",
+        doctor: str | None = None,
+        same_as: str | None = None,
+        visit_type: str | None = None,
+    ) -> str:
         """Find free appointment times. Returns at most 3 slots with labels (S1, S2...).
 
         Args:
@@ -343,9 +424,19 @@ class Receptionist(Agent):
             visit_type: Required for a new booking (except a new patient): one of the visit types listed in your
                 instructions, from what the caller said the visit is for. Only doctors who offer it are returned.
         """
-        return await self._run(context, "find_slots", {"from_date": from_date, "to_date": to_date,
-                                                       "part_of_day": part_of_day, "doctor": doctor, "same_as": same_as,
-                                                       "visit_type": visit_type}, self._caller_said())
+        return await self._run(
+            context,
+            "find_slots",
+            {
+                "from_date": from_date,
+                "to_date": to_date,
+                "part_of_day": part_of_day,
+                "doctor": doctor,
+                "same_as": same_as,
+                "visit_type": visit_type,
+            },
+            self._caller_said(),
+        )
 
     @function_tool()
     async def book(self, context: RunContext, slot: str) -> str:
@@ -380,8 +471,14 @@ class Receptionist(Agent):
         return await self._run(context, "reschedule", {"appointment": appointment, "slot": slot}, ctx)
 
     @function_tool()
-    async def request_refill(self, context: RunContext, medication: str, pharmacy: str | None = None,
-                             pharmacy_unknown: bool = False, out_of_medicine: bool = False) -> str:
+    async def request_refill(
+        self,
+        context: RunContext,
+        medication: str,
+        pharmacy: str | None = None,
+        pharmacy_unknown: bool = False,
+        out_of_medicine: bool = False,
+    ) -> str:
         """Pass a refill request to the verified caller's own doctor. Steps, in order: the medicine (if they named it,
         don't ask again); the pharmacy (ask once); then read both back in one question ("That's lisinopril, to the
         Walgreens on Beacon Street, is that right?") and call this after a clear yes. Not for a prescription that was
@@ -394,9 +491,17 @@ class Receptionist(Agent):
             out_of_medicine: True if they said they've run out or are about to.
         """
         ctx = {**self._confirmation(), **self._caller_said(), **self._agent_said()}  # taken before the filler is spoken
-        return await self._run(context, "request_refill", {"medication": medication, "pharmacy": pharmacy,
-                                                           "pharmacy_unknown": pharmacy_unknown,
-                                                           "out_of_medicine": out_of_medicine}, ctx)
+        return await self._run(
+            context,
+            "request_refill",
+            {
+                "medication": medication,
+                "pharmacy": pharmacy,
+                "pharmacy_unknown": pharmacy_unknown,
+                "out_of_medicine": out_of_medicine,
+            },
+            ctx,
+        )
 
     @function_tool()
     async def search_knowledge_base(self, context: RunContext, question: str) -> str:
@@ -410,8 +515,16 @@ class Receptionist(Agent):
         return await self._run(context, "search_knowledge_base", {"question": question})
 
     @function_tool()
-    async def handoff(self, context: RunContext, reason: str, summary: str, emergency: bool = False,
-                      urgent: bool = False, callback_number: str | None = None, update: bool = False) -> str:
+    async def handoff(
+        self,
+        context: RunContext,
+        reason: str,
+        summary: str,
+        emergency: bool = False,
+        urgent: bool = False,
+        callback_number: str | None = None,
+        update: bool = False,
+    ) -> str:
         """Pass something to the clinic team as a task; they call the caller back. Medical questions, results, records,
         billing, prescriptions that didn't arrive, requests for a person, anything you can't do. There is no live
         transfer.
@@ -428,10 +541,19 @@ class Receptionist(Agent):
             update: True when this adds to something you already passed on in this call (a new deadline, "it has
                 to be today"): it goes on the same task.
         """
-        return await self._run(context, "handoff", {"reason": reason, "summary": summary, "emergency": emergency,
-                                                    "urgent": urgent, "callback_number": callback_number,
-                                                    "update": update}, {**self._caller_said(), **self._agent_said(),
-                                                                        "unclear_streak": self._unclear_streak})
+        return await self._run(
+            context,
+            "handoff",
+            {
+                "reason": reason,
+                "summary": summary,
+                "emergency": emergency,
+                "urgent": urgent,
+                "callback_number": callback_number,
+                "update": update,
+            },
+            {**self._caller_said(), **self._agent_said(), "unclear_streak": self._unclear_streak},
+        )
 
     @function_tool()
     async def end_call(self, context: RunContext) -> str:
@@ -440,8 +562,10 @@ class Receptionist(Agent):
         # Garble is never a goodbye (real-call row #73: a garbled reply to "anything else?" was taken as a no and the
         # call ended). Code refuses; after three unclear turns in a row the line is unusable and the call may end.
         if 0 < self._unclear_streak < 3:
-            return ("Not ended: the caller's last words were unclear, so they may not have said goodbye. Ask once more, "
-                    "in a few words, if there's anything else.")
+            return (
+                "Not ended: the caller's last words were unclear, so they may not have said goodbye. Ask once more, "
+                "in a few words, if there's anything else."
+            )
         self.ended = True
         if self.hang_up:
             context.speech_handle.add_done_callback(lambda _: self.hang_up())
@@ -450,24 +574,34 @@ class Receptionist(Agent):
 
 # ---- models -------------------------------------------------------------------------------------
 def _openrouter_llm():
-    return openai.LLM.with_openrouter(model=config.OPENROUTER_MODEL, temperature=0.2, reasoning_effort="minimal",
-                                      provider={"order": ["google-ai-studio", "google-vertex"], "allow_fallbacks": True},
-                                      app_name="clinic-voice-agent")
+    return openai.LLM.with_openrouter(
+        model=config.OPENROUTER_MODEL,
+        temperature=0.2,
+        reasoning_effort="minimal",
+        provider={"order": ["google-ai-studio", "google-vertex"], "allow_fallbacks": True},
+        app_name="clinic-voice-agent",
+    )
 
 
 def build_llm():
     if config.LLM_BACKEND == "vertex":
         from livekit.plugins import google
 
-        vertex = google.LLM(model=config.LLM_MODEL, vertexai=True, project=config.GCP_PROJECT,
-                            location=config.GCP_LOCATION, temperature=0.2,
-                            thinking_config={"thinking_level": "minimal"})
+        vertex = google.LLM(
+            model=config.LLM_MODEL,
+            vertexai=True,
+            project=config.GCP_PROJECT,
+            location=config.GCP_LOCATION,
+            temperature=0.2,
+            thinking_config={"thinking_level": "minimal"},
+        )
         if not os.environ.get("OPENROUTER_API_KEY"):
             return vertex
         # Vertex's shared capacity sometimes answers 429 or stalls (seen live, Fri 4 Dec: 8-24 s replies). Same model
         # through a second provider: if Vertex hasn't started answering in 2.5 s, or errors, the turn moves over.
-        return llm.FallbackAdapter([vertex, _openrouter_llm()], attempt_timeout=10.0, first_token_timeout=2.5,
-                                   max_retry_per_llm=0)
+        return llm.FallbackAdapter(
+            [vertex, _openrouter_llm()], attempt_timeout=10.0, first_token_timeout=2.5, max_retry_per_llm=0
+        )
     if config.LLM_BACKEND == "gemini":
         from livekit.plugins import google
 
@@ -477,7 +611,12 @@ def build_llm():
 
 # Adaptive (model-based) barge-in tells real interruptions from noise, echo and "mm-hmm"; if it was a false
 # alarm the agent resumes where it stopped.
-INTERRUPTION = {"mode": "adaptive", "min_duration": 0.5, "resume_false_interruption": True, "false_interruption_timeout": 1.0}
+INTERRUPTION = {
+    "mode": "adaptive",
+    "min_duration": 0.5,
+    "resume_false_interruption": True,
+    "false_interruption_timeout": 1.0,
+}
 
 server = AgentServer(num_idle_processes=1)
 
@@ -498,10 +637,14 @@ def prewarm(proc: JobProcess) -> None:
 server.setup_fnc = prewarm
 
 
-PUSHBACK = re.compile(r"too late|today|right now|this (morning|afternoon)|\bnow\b|transfer|put me through|speak to "
-                      r"(someone|a person|a human)|real person|how long|when will|who('?s| is) going to call|urgent|asap")
-HOLD = re.compile(r"\b(one|a|just a) (sec|second|moment|minute|min)\b|\bhold on\b|\bhang on\b|\bgive me a (sec|second|"
-                  r"moment|minute)\b|\blet me (check|find|get|grab|look)\b")
+PUSHBACK = re.compile(
+    r"too late|today|right now|this (morning|afternoon)|\bnow\b|transfer|put me through|speak to "
+    r"(someone|a person|a human)|real person|how long|when will|who('?s| is) going to call|urgent|asap"
+)
+HOLD = re.compile(
+    r"\b(one|a|just a) (sec|second|moment|minute|min)\b|\bhold on\b|\bhang on\b|\bgive me a (sec|second|"
+    r"moment|minute)\b|\blet me (check|find|get|grab|look)\b"
+)
 
 
 @server.rtc_session(agent_name=config.AGENT_NAME)
@@ -513,13 +656,23 @@ async def entrypoint(ctx: JobContext) -> None:
 
     # Deepgram Flux does speech-to-text and end-of-turn detection in one model. Eager end-of-turn starts the
     # LLM early when it's fairly sure the caller has finished; the draft is thrown away if they keep talking.
-    stt = deepgram.STTv2(model=config.STT_MODEL, eot_threshold=config.FLUX_EOT_THRESHOLD,
-                         eager_eot_threshold=config.FLUX_EAGER_EOT_THRESHOLD, eot_timeout_ms=config.FLUX_EOT_TIMEOUT_MS,
-                         keyterm=info.get("keyterms", []) + ["appointment", "reschedule", "refill", "pharmacy"])
+    stt = deepgram.STTv2(
+        model=config.STT_MODEL,
+        eot_threshold=config.FLUX_EOT_THRESHOLD,
+        eager_eot_threshold=config.FLUX_EAGER_EOT_THRESHOLD,
+        eot_timeout_ms=config.FLUX_EOT_TIMEOUT_MS,
+        keyterm=info.get("keyterms", []) + ["appointment", "reschedule", "refill", "pharmacy"],
+    )
     session = AgentSession(
-        vad=ctx.proc.userdata["vad"], stt=stt, llm=build_llm(), tts=deepgram.TTS(model=config.TTS_MODEL),
-        turn_handling={"turn_detection": "stt", "endpointing": {"min_delay": 0.0, "max_delay": 2.0},
-                       "interruption": INTERRUPTION},
+        vad=ctx.proc.userdata["vad"],
+        stt=stt,
+        llm=build_llm(),
+        tts=deepgram.TTS(model=config.TTS_MODEL),
+        turn_handling={
+            "turn_detection": "stt",
+            "endpointing": {"min_delay": 0.0, "max_delay": 2.0},
+            "interruption": INTERRUPTION,
+        },
     )
 
     last_user_stop: dict[str, float | None] = {"t": None}
@@ -582,18 +735,22 @@ async def entrypoint(ctx: JobContext) -> None:
             agent.say_and_hang_up(session, "I'll let you go for now. Please call back any time. Goodbye.")
 
     await session.start(
-        agent=agent, room=ctx.room,
+        agent=agent,
+        room=ctx.room,
         room_options=room_io.RoomOptions(
-            audio_input=room_io.AudioInputOptions(noise_cancellation=noise_cancellation.BVC())),
+            audio_input=room_io.AudioInputOptions(noise_cancellation=noise_cancellation.BVC())
+        ),
     )
     # Soft keyboard typing while the LLM is thinking, so a pause never sounds like a dropped call.
     try:
         from livekit.agents import AudioConfig, BackgroundAudioPlayer, BuiltinAudioClip
 
-        background = BackgroundAudioPlayer(thinking_sound=[
-            AudioConfig(BuiltinAudioClip.KEYBOARD_TYPING, volume=0.5),
-            AudioConfig(BuiltinAudioClip.KEYBOARD_TYPING2, volume=0.4),
-        ])
+        background = BackgroundAudioPlayer(
+            thinking_sound=[
+                AudioConfig(BuiltinAudioClip.KEYBOARD_TYPING, volume=0.5),
+                AudioConfig(BuiltinAudioClip.KEYBOARD_TYPING2, volume=0.4),
+            ]
+        )
         await background.start(room=ctx.room, agent_session=session)
     except Exception:
         log.warning("thinking sound unavailable", exc_info=True)

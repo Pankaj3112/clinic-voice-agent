@@ -33,9 +33,24 @@ DOCTORS = [
 # What each doctor does, stored in the EHR as a FHIR PractitionerRole (specialty is standard FHIR; the visit types
 # and ages they see are extensions). key -> (specialty, visit types, min age, max age)
 ROLES = {
-    "mehta": ("Family medicine, adults", ["new patient", "sick visit", "follow-up", "chronic care", "annual physical"], 18, 120),
-    "carter": ("Internal medicine, adults", ["new patient", "sick visit", "follow-up", "annual physical", "lab review"], 18, 120),
-    "alvarez": ("Pediatrics and women's health", ["new patient", "sick visit", "follow-up", "well-child", "women's health"], 0, 120),
+    "mehta": (
+        "Family medicine, adults",
+        ["new patient", "sick visit", "follow-up", "chronic care", "annual physical"],
+        18,
+        120,
+    ),
+    "carter": (
+        "Internal medicine, adults",
+        ["new patient", "sick visit", "follow-up", "annual physical", "lab review"],
+        18,
+        120,
+    ),
+    "alvarez": (
+        "Pediatrics and women's health",
+        ["new patient", "sick visit", "follow-up", "well-child", "women's health"],
+        0,
+        120,
+    ),
 }
 WORKS_SATURDAY = {"mehta"}
 EXT = "urn:clinic-voice-agent:fhir"
@@ -96,12 +111,18 @@ def put(rtype: str, rid: str, body: dict) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--reset", action="store_true", help="delete earlier demo data first")
-    ap.add_argument("--demo-caller", action="store_true",
-                    help="add Elena Novak (born 14 March 1990) with Priya's 9:30 slot, for live demos; evals don't use it")
+    ap.add_argument(
+        "--demo-caller",
+        action="store_true",
+        help="add Elena Novak (born 14 March 1990) with Priya's 9:30 slot, for live demos; evals don't use it",
+    )
     args = ap.parse_args()
     # no-cache: HAPI reuses cached search results for ~60 s, which made the reset miss fresh appointments.
-    http = httpx.Client(base_url=config.FHIR_BASE, timeout=120,
-                        headers={"Content-Type": "application/fhir+json", "Cache-Control": "no-cache"})
+    http = httpx.Client(
+        base_url=config.FHIR_BASE,
+        timeout=120,
+        headers={"Content-Type": "application/fhir+json", "Cache-Control": "no-cache"},
+    )
 
     if args.reset:
         # Appointments the agent created carry our idempotency identifier: mark them cancelled. The seed below
@@ -110,9 +131,11 @@ def main() -> None:
         # retire them instead (Patient.active = false, Coverage cancelled); lookups skip inactive patients.
         # Only the ones not retired yet, following every page: after ~500 eval runs one page no longer held them all,
         # and a booking from the previous run survived the reset (eval Fri 11 Dec).
-        retire = {"Appointment": ("status", "cancelled", {"status": "booked,pending,proposed"}),
-                  "Patient": ("active", False, {"active": "true"}),
-                  "Coverage": ("status", "cancelled", {"status": "active"})}
+        retire = {
+            "Appointment": ("status", "cancelled", {"status": "booked,pending,proposed"}),
+            "Patient": ("active", False, {"active": "true"}),
+            "Coverage": ("status", "cancelled", {"status": "active"}),
+        }
         for rtype, (field, value, live) in retire.items():
             made, url, params = [], f"/{rtype}", {"identifier": f"{config.IDENTIFIER_SYSTEM}|", "_count": 200, **live}
             while url:
@@ -128,27 +151,57 @@ def main() -> None:
 
     entries = []
     for key, given, family in DOCTORS:
-        entries.append(put("Practitioner", f"dr-{key}", {
-            "name": [{"given": [given], "family": family, "prefix": ["Dr."]}],
-        }))
+        entries.append(
+            put(
+                "Practitioner",
+                f"dr-{key}",
+                {
+                    "name": [{"given": [given], "family": family, "prefix": ["Dr."]}],
+                },
+            )
+        )
         spec, vtypes, lo, hi = ROLES[key]
-        entries.append(put("PractitionerRole", f"role-{key}", {
-            "active": True, "practitioner": {"reference": f"Practitioner/dr-{key}"},
-            "specialty": [{"text": spec}],
-            "extension": [{"url": f"{EXT}/visit-type", "valueString": v} for v in vtypes]
-                         + [{"url": f"{EXT}/min-age", "valueInteger": lo}, {"url": f"{EXT}/max-age", "valueInteger": hi}],
-        }))
-        entries.append(put("Schedule", f"sched-{key}", {
-            "active": True, "actor": [{"reference": f"Practitioner/dr-{key}"}],
-            "comment": f"Dr. {family}'s clinic calendar",
-        }))
-    patients = PATIENTS + ([("p19", "Elena", "Novak", "1990-03-14", "+1 617 555 0119", "mehta")] if args.demo_caller else [])
+        entries.append(
+            put(
+                "PractitionerRole",
+                f"role-{key}",
+                {
+                    "active": True,
+                    "practitioner": {"reference": f"Practitioner/dr-{key}"},
+                    "specialty": [{"text": spec}],
+                    "extension": [{"url": f"{EXT}/visit-type", "valueString": v} for v in vtypes]
+                    + [{"url": f"{EXT}/min-age", "valueInteger": lo}, {"url": f"{EXT}/max-age", "valueInteger": hi}],
+                },
+            )
+        )
+        entries.append(
+            put(
+                "Schedule",
+                f"sched-{key}",
+                {
+                    "active": True,
+                    "actor": [{"reference": f"Practitioner/dr-{key}"}],
+                    "comment": f"Dr. {family}'s clinic calendar",
+                },
+            )
+        )
+    patients = PATIENTS + (
+        [("p19", "Elena", "Novak", "1990-03-14", "+1 617 555 0119", "mehta")] if args.demo_caller else []
+    )
     for key, given, family, dob, phone, doc in patients:
-        entries.append(put("Patient", key, {
-            "active": True, "name": [{"given": [given], "family": family}], "birthDate": dob,
-            "telecom": [{"system": "phone", "value": phone, "use": "mobile"}],
-            "generalPractitioner": [{"reference": f"Practitioner/dr-{doc}"}],
-        }))
+        entries.append(
+            put(
+                "Patient",
+                key,
+                {
+                    "active": True,
+                    "name": [{"given": [given], "family": family}],
+                    "birthDate": dob,
+                    "telecom": [{"system": "phone", "value": phone, "use": "mobile"}],
+                    "generalPractitioner": [{"reference": f"Practitioner/dr-{doc}"}],
+                },
+            )
+        )
     r = http.post("/", json=tx(entries))
     r.raise_for_status()
     print("people + schedules:", len(entries))
@@ -160,12 +213,20 @@ def main() -> None:
         for s, e in slot_times(today, config.BOOKING_HORIZON_DAYS + 7, key in WORKS_SATURDAY):
             sid = f"slot-{key}-{s:%Y%m%d%H%M}"
             slots[(key, s)] = sid
-            slot_entries.append(put("Slot", sid, {
-                "schedule": {"reference": f"Schedule/sched-{key}"}, "status": "free",
-                "start": s.isoformat(), "end": e.isoformat(),
-            }))
+            slot_entries.append(
+                put(
+                    "Slot",
+                    sid,
+                    {
+                        "schedule": {"reference": f"Schedule/sched-{key}"},
+                        "status": "free",
+                        "start": s.isoformat(),
+                        "end": e.isoformat(),
+                    },
+                )
+            )
     for i in range(0, len(slot_entries), 300):
-        r = http.post("/", json=tx(slot_entries[i:i + 300]))
+        r = http.post("/", json=tx(slot_entries[i : i + 300]))
         r.raise_for_status()
     print("slots:", len(slot_entries))
 
@@ -173,34 +234,63 @@ def main() -> None:
     tz = config.CLINIC_TZ
     booked = [
         # (appointment id, patient, doctor, start, visit type)
-        ("appt-priya", "p01", "mehta", datetime.combine(d1, time(11, 0) if args.demo_caller else time(9, 30), tz), "follow-up"),
-        *([("appt-elena", "p19", "mehta", datetime.combine(d1, time(9, 30), tz), "follow-up")] if args.demo_caller else []),
+        (
+            "appt-priya",
+            "p01",
+            "mehta",
+            datetime.combine(d1, time(11, 0) if args.demo_caller else time(9, 30), tz),
+            "follow-up",
+        ),
+        *(
+            [("appt-elena", "p19", "mehta", datetime.combine(d1, time(9, 30), tz), "follow-up")]
+            if args.demo_caller
+            else []
+        ),
         ("appt-siobhan", "p04", "mehta", datetime.combine(d2, time(14, 0), tz), "annual physical"),
         ("appt-john-1", "p05", "carter", datetime.combine(d1, time(10, 0), tz), "follow-up"),
         ("appt-john-2", "p05", "carter", datetime.combine(d3, time(15, 30), tz), "lab review"),
         ("appt-maria2", "p02", "carter", datetime.combine(d2, time(9, 0), tz), "follow-up"),
         # Fill Dr. Mehta's whole morning on d3 so "that morning" has nothing free.
-        *[(f"appt-fill-{h}{m}", "p13", "mehta", datetime.combine(d3, time(h, m), tz), "follow-up")
-          for h in (9, 10, 11) for m in (0, 30)],
+        *[
+            (f"appt-fill-{h}{m}", "p13", "mehta", datetime.combine(d3, time(h, m), tz), "follow-up")
+            for h in (9, 10, 11)
+            for m in (0, 30)
+        ],
     ]
     if today.weekday() < 5:  # later today, inside the cutoff (evals pin the clock to a weekday at 8 am)
         booked.append(("appt-olivia", "p18", "alvarez", datetime.combine(today, time(16, 0), tz), "follow-up"))
     entries = []
     for aid, pid, doc, start, vtype in booked:
         sid = slots[(doc, start)]
-        entries.append(put("Slot", sid, {
-            "schedule": {"reference": f"Schedule/sched-{doc}"}, "status": "busy",
-            "start": start.isoformat(), "end": (start + timedelta(minutes=30)).isoformat(),
-        }))
-        entries.append(put("Appointment", aid, {
-            "status": "booked", "appointmentType": {"text": vtype},
-            "start": start.isoformat(), "end": (start + timedelta(minutes=30)).isoformat(),
-            "slot": [{"reference": f"Slot/{sid}"}],
-            "participant": [
-                {"actor": {"reference": f"Patient/{pid}"}, "status": "accepted"},
-                {"actor": {"reference": f"Practitioner/dr-{doc}"}, "status": "accepted"},
-            ],
-        }))
+        entries.append(
+            put(
+                "Slot",
+                sid,
+                {
+                    "schedule": {"reference": f"Schedule/sched-{doc}"},
+                    "status": "busy",
+                    "start": start.isoformat(),
+                    "end": (start + timedelta(minutes=30)).isoformat(),
+                },
+            )
+        )
+        entries.append(
+            put(
+                "Appointment",
+                aid,
+                {
+                    "status": "booked",
+                    "appointmentType": {"text": vtype},
+                    "start": start.isoformat(),
+                    "end": (start + timedelta(minutes=30)).isoformat(),
+                    "slot": [{"reference": f"Slot/{sid}"}],
+                    "participant": [
+                        {"actor": {"reference": f"Patient/{pid}"}, "status": "accepted"},
+                        {"actor": {"reference": f"Practitioner/dr-{doc}"}, "status": "accepted"},
+                    ],
+                },
+            )
+        )
     r = http.post("/", json=tx(entries))
     r.raise_for_status()
     print("appointments:", len(booked), "| Priya's is", d1, "9:30 with Dr. Mehta")

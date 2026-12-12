@@ -97,8 +97,10 @@ async def main() -> None:
             if not ok:
                 fails.append(f"run {run + 1} [{kind}] {q} -> {why}")
     passed = sum(r["pass"] for r in rows)
-    by_kind = {k: (sum(r["pass"] for r in rows if r["kind"] == k), sum(r["kind"] == k for r in rows))
-               for k in (FOUND, NOT_FOUND, NO_PRICE)}
+    by_kind = {
+        k: (sum(r["pass"] for r in rows if r["kind"] == k), sum(r["kind"] == k for r in rows))
+        for k in (FOUND, NOT_FOUND, NO_PRICE)
+    }
     ms = sorted(r["ms"] for r in rows)
     print(f"knowledge base: {passed}/{len(rows)} passed ({len(CASES)} questions x {args.runs} runs)")
     for k, (p, n) in by_kind.items():

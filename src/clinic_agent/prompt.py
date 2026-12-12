@@ -17,13 +17,17 @@ Anything else you pass to the clinic team, who call back. You are not a doctor o
 advice."""
 
 # Live calls: code speaks a holding line when a tool starts (agent.FILLERS), so the model shouldn't announce lookups.
-LOOKUP_LINE = ("- Don't announce lookups (\"let me check\"): the system plays a short holding line itself while a tool runs."
-               if config.VOICE_FILLERS else
-               "- Before a lookup, say a few words first (\"Let me check.\") so the line isn't silent.")
+LOOKUP_LINE = (
+    '- Don\'t announce lookups ("let me check"): the system plays a short holding line itself while a tool runs.'
+    if config.VOICE_FILLERS
+    else '- Before a lookup, say a few words first ("Let me check.") so the line isn\'t silent.'
+)
 
 # What's here: how to talk, and which tool handles what. The steps of each workflow are in that tool's definition and
 # its results (they arrive when they're needed); the rules that must hold are checked in code (service.py).
-INSTRUCTIONS = ROLE + f"""
+INSTRUCTIONS = (
+    ROLE
+    + f"""
 
 How to talk (this is a phone call, your words are spoken aloud):
 - One or two short sentences per reply. One question at a time. No lists, no markdown.
@@ -81,6 +85,7 @@ said; do what it says.
 
 Ending: when the caller says goodbye or that's all, say a short goodbye and call end_call.
 """
+)
 
 
 def build_instructions(context: str) -> str:

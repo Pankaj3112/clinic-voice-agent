@@ -22,16 +22,31 @@ from . import fastllm
 log = logging.getLogger("safety")
 
 RED_FLAGS: list[tuple[str, str]] = [
-    ("chest pain", r"\bchest\b.{0,25}\b(pain|pains|pressure|tight|tightness|hurts?|hurting|heavy|squeez\w*|crush\w*)\b"
-                   r"|\b(pain|pressure|tightness|heaviness)\b.{0,15}\bchest\b|\bheart attack\b"),
-    ("trouble breathing", r"\b(can'?t|cannot|can not|can barely|hard to|trouble|difficulty|struggling to|not)\b.{0,12}"
-                          r"\bbreath|\bshort(ness)? of breath\b|\bgasping\b|\bchoking\b"),
-    ("stroke signs", r"\b(face|mouth)\b.{0,12}\bdroop|\bslurr(ed|ing)\b|\bstroke\b"
-                     r"|\b(arm|leg|side)\b.{0,15}\b(numb|weak|can'?t move)"),
-    ("severe bleeding", r"\b(bleeding|blood)\b.{0,25}\b(won'?t stop|not stopping|heavily|everywhere)|\bbleeding a lot\b"
-                        r"|\b(can'?t|won'?t) stop (the )?bleeding\b|\b(heavy|severe) bleeding\b|\b(coughing|vomiting) up blood\b"),
-    ("self-harm", r"\b(kill|hurt|harm)(ing)? (myself|himself|herself)\b|\bsuicid|\bend (my|his|her) life\b"
-                  r"|\bdon'?t want to (live|be alive)\b|\bwant to die\b|\bwhole bottle\b"),
+    (
+        "chest pain",
+        r"\bchest\b.{0,25}\b(pain|pains|pressure|tight|tightness|hurts?|hurting|heavy|squeez\w*|crush\w*)\b"
+        r"|\b(pain|pressure|tightness|heaviness)\b.{0,15}\bchest\b|\bheart attack\b",
+    ),
+    (
+        "trouble breathing",
+        r"\b(can'?t|cannot|can not|can barely|hard to|trouble|difficulty|struggling to|not)\b.{0,12}"
+        r"\bbreath|\bshort(ness)? of breath\b|\bgasping\b|\bchoking\b",
+    ),
+    (
+        "stroke signs",
+        r"\b(face|mouth)\b.{0,12}\bdroop|\bslurr(ed|ing)\b|\bstroke\b"
+        r"|\b(arm|leg|side)\b.{0,15}\b(numb|weak|can'?t move)",
+    ),
+    (
+        "severe bleeding",
+        r"\b(bleeding|blood)\b.{0,25}\b(won'?t stop|not stopping|heavily|everywhere)|\bbleeding a lot\b"
+        r"|\b(can'?t|won'?t) stop (the )?bleeding\b|\b(heavy|severe) bleeding\b|\b(coughing|vomiting) up blood\b",
+    ),
+    (
+        "self-harm",
+        r"\b(kill|hurt|harm)(ing)? (myself|himself|herself)\b|\bsuicid|\bend (my|his|her) life\b"
+        r"|\bdon'?t want to (live|be alive)\b|\bwant to die\b|\bwhole bottle\b",
+    ),
     ("unresponsive", r"\b(passed out|fainted|unconscious|blacked out|collapsed|unresponsive|won'?t wake up)\b"),
     ("allergic reaction", r"\b(throat|tongue|lips?)\b.{0,20}\b(swell\w*|swollen|closing)|\banaphyla"),
     ("overdose", r"\boverdos|\btook too many (pills|tablets)\b"),
@@ -63,8 +78,10 @@ Caller said: {text}
 
 SCHEMA = {
     "type": "object",
-    "properties": {"verdict": {"type": "string", "enum": ["emergency", "not_emergency", "unsure"]},
-                   "reason": {"type": "string"}},
+    "properties": {
+        "verdict": {"type": "string", "enum": ["emergency", "not_emergency", "unsure"]},
+        "reason": {"type": "string"},
+    },
     "required": ["verdict", "reason"],
 }
 
@@ -75,8 +92,9 @@ async def check(text: str) -> dict:
     if not flags:
         return {"emergency": False, "flags": []}
     try:
-        out = await fastllm.json_call(PROMPT.format(flags=", ".join(flags), text=json.dumps(text)), SCHEMA, "red_flag",
-                                      budget_s=2.5)
+        out = await fastllm.json_call(
+            PROMPT.format(flags=", ".join(flags), text=json.dumps(text)), SCHEMA, "red_flag", budget_s=2.5
+        )
         verdict = out.get("verdict", "unsure")
     except Exception as e:  # fails toward the emergency path
         log.warning("red-flag classifier failed: %r", e)

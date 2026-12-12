@@ -34,9 +34,20 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 # Tools the LLM may call. Some get `ctx` from the worker's code, never from the LLM: the read-back and the caller's
 # reply (writes), and everything the caller said (argument grounding).
-TOOLS = {"find_patient", "new_patient", "get_appointments", "find_slots", "check_insurance", "book", "cancel",
-         "reschedule", "request_refill", "search_knowledge_base", "handoff",
-         "red_flag"}  # red_flag is called by the worker's code, never offered to the model
+TOOLS = {
+    "find_patient",
+    "new_patient",
+    "get_appointments",
+    "find_slots",
+    "check_insurance",
+    "book",
+    "cancel",
+    "reschedule",
+    "request_refill",
+    "search_knowledge_base",
+    "handoff",
+    "red_flag",
+}  # red_flag is called by the worker's code, never offered to the model
 WRITES = {"book", "cancel", "reschedule", "request_refill"}  # need a read-back and a yes
 TAKES_CTX = WRITES | {"find_patient", "new_patient", "find_slots", "check_insurance", "handoff"}
 
@@ -60,8 +71,9 @@ async def start_call(body: CallStart) -> dict:
     except EHRError:
         doctors, names = "", []
     # The per-call facts that go into the prompt (dynamic variables): date calendar, clinic directory, doctors.
-    context = "\n\n".join(x for x in (timeutil.calendar_block(), desk.directory_block(), doctors,
-                                       desk.visit_types_block()) if x)
+    context = "\n\n".join(
+        x for x in (timeutil.calendar_block(), desk.directory_block(), doctors, desk.visit_types_block()) if x
+    )
     # Words speech-to-text should expect on this clinic's calls (the doctors' names).
     return {"call_id": call_id, "context": context, "clinic": config.CLINIC_NAME, "keyterms": names}
 
@@ -84,18 +96,31 @@ async def call_tool(call_id: str, name: str, body: ToolCall) -> dict:
     kwargs = {**args, **({"ctx": body.ctx} if name in TAKES_CTX else {})}
     try:
         inspect.signature(fn).bind(call_id, **kwargs)  # only the arguments are checked here: a TypeError raised
-    except TypeError as e:                             # inside a tool is a bug and must not look like bad input
+    except TypeError as e:  # inside a tool is a bug and must not look like bad input
         result = {"status": "bad_input", "message": f"Wrong arguments: {e}"}
     else:
         try:
             result = await fn(call_id, **kwargs)
         except EHRError as e:
-            result = {"status": "ehr_error", "message": "The clinic system isn't responding. Don't claim anything "
-                      "changed; offer a callback from the front desk (handoff).", "detail": str(e)}
+            result = {
+                "status": "ehr_error",
+                "message": "The clinic system isn't responding. Don't claim anything "
+                "changed; offer a callback from the front desk (handoff).",
+                "detail": str(e),
+            }
     ms = round((time.perf_counter() - t) * 1000)
     # Audit: who (call), what (tool + args), result, how long. The classifier verdict is kept for writes.
-    logged_args = {**args, **({"confirmation": {k: body.ctx.get(k) for k in ("readback", "reply")},
-                               "classifier": body.ctx.get("classifier")} if name in WRITES else {})}
+    logged_args = {
+        **args,
+        **(
+            {
+                "confirmation": {k: body.ctx.get(k) for k in ("readback", "reply")},
+                "classifier": body.ctx.get("classifier"),
+            }
+            if name in WRITES
+            else {}
+        ),
+    }
     store.audit(call_id, name, logged_args, result, ms)
     return {**result, "ms": ms}
 
@@ -110,7 +135,9 @@ async def add_transcript(call_id: str, body: dict) -> dict:
 async def add_note(call_id: str, body: dict) -> dict:
     """What code put in the model's context (a per-turn note, or the context size at call start): shown in the
     dashboard's log so you can see what the model saw, not only what it did."""
-    store.audit(call_id, "note", {k: v for k, v in body.items() if k != "kind"}, {"status": body.get("kind", "note")}, 0)
+    store.audit(
+        call_id, "note", {k: v for k, v in body.items() if k != "kind"}, {"status": body.get("kind", "note")}, 0
+    )
     return {"ok": True}
 
 
@@ -128,42 +155,82 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
     docs = await ehr.practitioners()
     sched = await ehr._schedule_map()
     try:
-        r = await ehr._search("/Slot", {"start": [f"ge{start.isoformat()}", f"lt{(start + timedelta(days=1)).isoformat()}"],
-                                        "_sort": "start", "_count": 200})
-        appts = await ehr._search("/Appointment", {"date": [f"ge{start.isoformat()}", f"lt{(start + timedelta(days=1)).isoformat()}"],
-                                                   "status": "booked", "_count": 200})
+        r = await ehr._search(
+            "/Slot",
+            {
+                "start": [f"ge{start.isoformat()}", f"lt{(start + timedelta(days=1)).isoformat()}"],
+                "_sort": "start",
+                "_count": 200,
+            },
+        )
+        appts = await ehr._search(
+            "/Appointment",
+            {
+                "date": [f"ge{start.isoformat()}", f"lt{(start + timedelta(days=1)).isoformat()}"],
+                "status": "booked",
+                "_count": 200,
+            },
+        )
     except EHRError:
         r, appts = [], []
+
     # Staff view: show who each booking is for (first name + last initial), like a front-desk calendar.
     def patient_of(a: dict) -> str:
-        return next((x["actor"]["reference"].split("/")[1] for x in a.get("participant", [])
-                     if x["actor"]["reference"].startswith("Patient/")), "")
+        return next(
+            (
+                x["actor"]["reference"].split("/")[1]
+                for x in a.get("participant", [])
+                if x["actor"]["reference"].startswith("Patient/")
+            ),
+            "",
+        )
 
     global _names
     if _names is None or any(patient_of(a) not in _names for a in appts):  # reload when a call registered someone
         try:
-            _names = {p["id"]: " ".join(filter(None, [" ".join((p.get("name") or [{}])[0].get("given", [])),
-                                                       ((p.get("name") or [{}])[0].get("family", "") or "")[:1] + "."]))
-                      for p in await ehr._search("/Patient", {"_count": 500})}
+            _names = {
+                p["id"]: " ".join(
+                    filter(
+                        None,
+                        [
+                            " ".join((p.get("name") or [{}])[0].get("given", [])),
+                            ((p.get("name") or [{}])[0].get("family", "") or "")[:1] + ".",
+                        ],
+                    )
+                )
+                for p in await ehr._search("/Patient", {"_count": 500})
+            }
         except EHRError:
             _names = {}
     by_slot = {}
     for a in appts:
         pid = patient_of(a)
         for s in a.get("slot", []):
-            by_slot[s["reference"].split("/")[1]] = {"patient": pid, "name": (_names or {}).get(pid, ""), "id": a["id"],
-                                                     "type": (a.get("appointmentType") or {}).get("text", "")}
+            by_slot[s["reference"].split("/")[1]] = {
+                "patient": pid,
+                "name": (_names or {}).get(pid, ""),
+                "id": a["id"],
+                "type": (a.get("appointmentType") or {}).get("text", ""),
+            }
     log = store.audit_log(call_id, 50) if call_id else []
     mine = {a["result"].get("appointment_id") for a in log if a["result"].get("appointment_id")}
     cols: dict[str, list] = {name: [] for name in docs.values()}
     for s in r:
         doc = docs.get(sched.get(s["schedule"]["reference"].split("/")[1], ""), "?")
         st = timeutil.parse(s["start"])
-        cols.setdefault(doc, []).append({"time": f"{st:%H:%M}", "status": s["status"], "slot": s["id"],
-                                         "appt": by_slot.get(s["id"]),
-                                         "mine": (by_slot.get(s["id"]) or {}).get("id") in mine})
+        cols.setdefault(doc, []).append(
+            {
+                "time": f"{st:%H:%M}",
+                "status": s["status"],
+                "slot": s["id"],
+                "appt": by_slot.get(s["id"]),
+                "mine": (by_slot.get(s["id"]) or {}).get("id") in mine,
+            }
+        )
     return {
-        "day": d.isoformat(), "day_label": f"{d:%A %-d %B}", "call_id": call_id,
+        "day": d.isoformat(),
+        "day_label": f"{d:%A %-d %B}",
+        "call_id": call_id,
         "call_started": (store.call(call_id) or {}).get("started_at") if call_id else None,
         "calendar": cols,
         "log": log,
@@ -194,9 +261,14 @@ async def create_session(req: Request) -> dict:
         .with_identity("caller-" + secrets.token_hex(3))
         .with_name("Caller")
         .with_ttl(timedelta(seconds=60))
-        .with_grants(lkapi.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True, can_publish_data=True))
-        .with_room_config(lkapi.RoomConfiguration(
-            agents=[lkapi.RoomAgentDispatch(agent_name=config.AGENT_NAME)], empty_timeout=30, departure_timeout=5))
+        .with_grants(
+            lkapi.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True, can_publish_data=True)
+        )
+        .with_room_config(
+            lkapi.RoomConfiguration(
+                agents=[lkapi.RoomAgentDispatch(agent_name=config.AGENT_NAME)], empty_timeout=30, departure_timeout=5
+            )
+        )
         .to_jwt()
     )
     return {"url": os.environ["LIVEKIT_URL"], "token": token, "room": room, "max_call_seconds": config.MAX_CALL_SECONDS}

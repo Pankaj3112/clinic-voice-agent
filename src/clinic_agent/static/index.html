@@ -206,7 +206,7 @@ pre { margin: 10px 0 0; padding: 8px 10px; background: var(--paper); border-radi
 <script>
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-let callId = params.get('call') || null;
+let callId = params.get('call') || null, viewKey = params.get('key') || null;
 let day = params.get('day') || null;
 let room = null, t0 = null, timer = null, prevCells = {}, lastDay = null, calOpen = false, lastWriteId = null;
 
@@ -341,7 +341,7 @@ function renderChange(data) {
 }
 
 function renderInbox(data) {
-  const mine = data.tasks.filter(t => t.call_id === data.call_id);
+  const mine = data.call_tasks || [];
   const html = mine.length ? `<div class="lede" style="margin:0">For the front desk</div>` + mine.map(t => `<div class="task"><div class="k ${t.kind === 'emergency' ? 'emergency' : ''}">${esc(t.kind)}${t.urgent ? ' · urgent' : ''} · ${esc(t.reason)}</div><div class="s">${esc(t.summary)}</div></div>`).join('') : '';
   if ($('inbox').dataset.h !== html) { $('inbox').dataset.h = html; $('inbox').innerHTML = html; }
 }
@@ -404,7 +404,7 @@ function renderCalendar(data, freed, changed) {
 }
 
 /* ---------- poll ---------- */
-const dash = (d) => fetch('/api/dashboard?' + new URLSearchParams({ ...(callId ? { call_id: callId } : {}), ...(d ? { day: d } : {}) })).then(r => r.json());
+const dash = (d) => fetch('/api/dashboard?' + new URLSearchParams({ ...(callId ? { call_id: callId, key: viewKey || '' } : {}), ...(d ? { day: d } : {}) })).then(r => r.json());
 async function refresh() {
   try {
     let data = await dash(calOpen ? day : null);
@@ -445,8 +445,10 @@ $('startBtn').onclick = async () => {
   $('startBtn').disabled = true; setState('connecting', 'Allow the microphone if asked');
   try {
     const mic = await LivekitClient.createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
-    const data = await (await fetch('/api/session', { method: 'POST' })).json();
-    callId = data.room; $('convo').innerHTML = ''; $('convo').dataset.h = ''; prevCells = {}; lastWriteId = null; day = null;
+    const res = await fetch('/api/session', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Could not start the call');
+    callId = data.room; viewKey = data.key; $('convo').innerHTML = ''; $('convo').dataset.h = ''; prevCells = {}; lastWriteId = null; day = null;
     const r = new Room(); room = r;
     r.on(RoomEvent.TrackSubscribed, (t) => { if (t.kind === Track.Kind.Audio) { const a = t.attach(); a.hidden = true; document.body.appendChild(a); } });
     r.on(RoomEvent.ParticipantAttributesChanged, (_c, p) => { const s = p.attributes?.['lk.agent.state']; if (s) setState(s); });

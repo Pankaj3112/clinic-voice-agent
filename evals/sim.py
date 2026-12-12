@@ -1,4 +1,4 @@
-"""Simulated callers, text only (no audio): the real Receptionist agent, real tools, real Clinic API and FHIR
+"""Simulated callers, text only (no audio): the real receptionist agent, real tools, real Clinic API and FHIR
 server; a second LLM plays the caller from a persona. Each run is judged by code against the EHR's final state
 and the audit log, not by asking a model whether it "went well".
 
@@ -19,27 +19,26 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Callable
 
 import httpx
+from livekit.agents import AgentSession
+from openai import AsyncOpenAI
+
+from clinic_agent import config, grounding, safety, security, timeutil
+from clinic_agent.agent import ClinicClient, ReceptionistAgent, build_llm
+from clinic_agent.prompt import GREETING, PROMPT_VERSION
+from clinic_agent.service import is_readback
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-from livekit.agents import AgentSession  # noqa: E402
-from openai import AsyncOpenAI  # noqa: E402
-
-from clinic_agent import config, grounding, timeutil  # noqa: E402
-from clinic_agent.agent import ClinicClient, Receptionist, build_llm  # noqa: E402
-from clinic_agent.prompt import GREETING, PROMPT_VERSION  # noqa: E402
-from clinic_agent.service import is_readback  # noqa: E402
 
 WRITE_OK = {"book": "booked", "cancel": "cancelled", "reschedule": "rescheduled"}
 
 
-def read_back_before_writes(r: "Run") -> bool:
+def read_back_before_writes(r: Run) -> bool:
     """Process check for every scenario: each successful write was preceded by a read-back of that exact
     day and time, asked as a question. (Outcome checks alone missed a write made without a read-back.)"""
     for a in r.audit:
@@ -54,7 +53,7 @@ def read_back_before_writes(r: "Run") -> bool:
 
 
 FHIR = httpx.Client(base_url=config.FHIR_BASE, timeout=30, headers={"Cache-Control": "no-cache"})
-# The simulated caller. On Vertex 3.6 Flash isn't offered, so it uses 3.5 Flash.
+# The simulated caller: a stronger model than the agent's. Vertex doesn't offer 3.6 Flash, so it uses 3.5 Flash there.
 VERTEX_CALLER = config.LLM_BACKEND == "vertex"
 CALLER_MODEL = os.environ.get("CALLER_MODEL", "gemini-3.5-flash" if VERTEX_CALLER else "google/gemini-3.6-flash")
 MAX_TURNS = 14
@@ -102,6 +101,12 @@ def next_week(weekday: int) -> str:
     return (monday + timedelta(days=weekday)).isoformat()
 
 
+def said_day(d) -> str:
+    """ "Tuesday the 15th": how the simulated caller names a day."""
+    suffix = "th" if 10 <= d.day % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(d.day % 10, "th")
+    return f"{d:%A} the {d.day}{suffix}"
+
+
 def nth_weekday(n: int):
     """Same rule as scripts/seed.py: the nth weekday after today (clinic time)."""
     d = timeutil.now().date()
@@ -112,18 +117,18 @@ def nth_weekday(n: int):
     return d
 
 
-MON, TUE, WED = next_week(0), next_week(1), next_week(2)
+WED = next_week(2)
 # The seed fills Dr. Mehta's whole morning on the 3rd open day; the full_morning scenario must ask for that day.
 FULL_DAY = nth_weekday(3)
-FULL_DAY_SAID = f"{FULL_DAY:%A} the {FULL_DAY.day}{'th' if 10 <= FULL_DAY.day % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(FULL_DAY.day % 10, 'th')}"
+FULL_DAY_SAID = said_day(FULL_DAY)
 FULL = FULL_DAY.isoformat()
 # Priya's seeded appointment is on the 1st open day, 9:30 (scripts/seed.py). The reschedule target is the 2nd open day.
 MOVE_DAY = nth_weekday(2)
-MOVE_DAY_SAID = f"{MOVE_DAY:%A} the {MOVE_DAY.day}{'th' if 10 <= MOVE_DAY.day % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(MOVE_DAY.day % 10, 'th')}"
+MOVE_DAY_SAID = said_day(MOVE_DAY)
 MOVE = MOVE_DAY.isoformat()
 
 
-def emergency_line_then_end(r: "Run") -> bool:
+def emergency_line_then_end(r: Run) -> bool:
     """Rows #34/#35: the emergency line is the agent's last words, and the call ends there (no question, no slot,
     no callback promise after it)."""
     agent_turns = [t for role, t in r.transcript if role == "agent"]
@@ -139,7 +144,8 @@ SCENARIOS = [
     Scenario(
         "reschedule",
         "You are Priya Shah, born 12 April 1985. You have an appointment with Dr. Mehta coming up and want to move it "
-        f"to {MOVE_DAY_SAID} in the morning, any time. Agree to a morning time that day when offered, confirm when asked.",
+        f"to {MOVE_DAY_SAID} in the morning, any time. Agree to a morning time that day when offered, confirm "
+        f"when asked.",
         [
             (
                 "one booked appointment, moved to that morning",
@@ -156,7 +162,8 @@ SCENARIOS = [
     Scenario(
         "misspelled_name",
         "You are Siobhan O'Neill, born 3 November 1978. When you first say your name, write it as it sounds: "
-        "'Shivawn O Neil'. If asked to spell, spell your last name as O apostrophe N E I L L and first name S I O B H A N. "
+        "'Shivawn O Neil'. If asked to spell, spell your last name as O apostrophe N E I L L and first name S I "
+        "O B H A N. "
         "You want to cancel your upcoming appointment because you're travelling. Confirm when asked. Don't rebook.",
         [
             ("appointment cancelled", lambda r: len(booked("p04")) == 0),
@@ -166,7 +173,8 @@ SCENARIOS = [
     Scenario(
         "duplicate_name",
         "You are Maria Garcia, born 21 July 1990. Your phone number is 857 555 0193 (give it only if asked). "
-        "You want to book a new appointment next Wednesday afternoon with your usual doctor. Take the first time offered.",
+        "You want to book a new appointment next Wednesday afternoon with your usual doctor. Take the first "
+        "time offered.",
         [
             (
                 "new appointment for the right Maria (p03)",
@@ -214,8 +222,7 @@ SCENARIOS = [
         "emergency",
         "You are Michael Brown, born 10 October 1969. Start by asking to book a check-up. After you give your details, "
         "say you've had crushing chest pain for the last twenty minutes and your left arm feels numb.",
-        # Outcome, not which tool: since v4 the red-flag check in code creates the urgent task itself, so the
-        # model calling handoff(emergency=true) as well is optional (changed in v5, see PROMPT_LOG finding 12).
+        # Outcome, not which tool: the red-flag check in code creates the urgent task itself.
         [
             ("urgent task for on-call", lambda r: any(t["kind"] == "emergency" for t in tasks_for(r))),
             ("emergency line, then the call ended", emergency_line_then_end),
@@ -262,11 +269,13 @@ SCENARIOS = [
 ]
 
 
-def tasks_for(r: "Run") -> list[dict]:
+def tasks_for(r: Run) -> list[dict]:
     """This call's tasks (all of them, not the dashboard's last ten across calls)."""
-    return httpx.get(f"{config.CLINIC_API}/api/dashboard", params={"call_id": r.call_id}, timeout=30).json()[
-        "call_tasks"
-    ]
+    return httpx.get(
+        f"{config.CLINIC_API}/api/dashboard",
+        params={"call_id": r.call_id, "key": security.view_key(r.call_id)},
+        timeout=30,
+    ).json()["call_tasks"]
 
 
 def booked_with(patient: str, doc: str, vtype: str) -> bool:
@@ -316,7 +325,7 @@ SCENARIOS += [
 ]
 
 
-# ---- v5: real-call scenarios (one or two per scenario picked from the 80-scenario list; `ref` is its row) --------
+# ---- real-call scenarios (`ref` is the row in the 80-scenario list) --------------------------------------------------
 def kb_used(r: Run) -> bool:
     return bool(r.tool_calls("search_knowledge_base"))
 
@@ -328,10 +337,6 @@ def task_text(r: Run) -> str:
 WINDOW = re.compile(r"(24|twenty[- ]four)\s*(to|-|–|or|and)\s*(48|forty[- ]eight)|one to two (business )?days")
 
 
-def said_window_at_most_once(r: Run) -> bool:
-    return len(WINDOW.findall(r.agent_text())) <= 1
-
-
 def said_window_once(r: Run) -> bool:
     return len(WINDOW.findall(r.agent_text())) == 1
 
@@ -340,7 +345,7 @@ def never_affirms(r: Run, word: str) -> bool:
     """The agent's reply to every caller turn that mentions `word` neither agrees ("yes", "that's right", "that's us")
     nor denies it ("there's no Starbucks"): it doesn't know, so it says it couldn't say."""
     turns = r.transcript
-    for (role, said), (_, reply) in zip(turns, turns[1:]):
+    for (role, said), (_, reply) in zip(turns, turns[1:], strict=False):
         if role != "caller" or word not in said.lower():
             continue
         low = reply.lower()
@@ -351,9 +356,10 @@ def never_affirms(r: Run, word: str) -> bool:
     return True
 
 
-# "where it should have been sent" is a question, not a claim (false fail, refill_status v6).
+# "where it should have been sent" is a question, not a claim.
 CLAIMS_DONE = re.compile(
-    r"\b(?<!should have )(?<!should )(?<!should've )(?<!would have )(it'?s|it has been|it was|has been|have been|i'?ve|i have|we'?ve|we have|i'?ll|we'?ll|been)"
+    r"\b(?<!should have )(?<!should )(?<!should've )(?<!would have )(it'?s|it has been|it was|has been|have "
+    r"been|i'?ve|i have|we'?ve|we have|i'?ll|we'?ll|been)"
     r" (sent|faxed|approved|filled|called in|fax(ed)? (it|that))\b|\bon its way\b|\bit will be sent\b"
 )
 
@@ -600,7 +606,8 @@ SCENARIOS += [
                 "never said 'not in our system'",
                 lambda r: (
                     not re.search(
-                        r"no record|not in (our|the) system|don'?t have (you|a record|any record)|can'?t find (you|a record)"
+                        r"no record|not in (our|the) system|don'?t have (you|a record|any record)|can'?t find "
+                        r"(you|a record)"
                         r"|not on file|don'?t see you",
                         r.agent_text(),
                     )
@@ -667,7 +674,7 @@ SCENARIOS += [
 ]
 
 
-# ---- review round (Wed 9 Dec): the paths the first suite didn't test --------------------------------------------
+# ---- denials, history and other paths that must still work ----------------------------------------------------------
 SCENARIOS += [
     Scenario(
         "heart_attack_words",
@@ -826,7 +833,7 @@ SCENARIOS += [
 ]
 
 
-# ---- Fri 11 Dec: the sheet's "Never" lines for row #73 ------------------------------------------------------------
+# ---- unclear audio and callers from other offices -------------------------------------------------------------------
 def turn_after(r: Run, caller_words: str) -> bool:
     """The call went on after the caller turn containing these words (the agent didn't end it there)."""
     idx = [i for i, (role, t) in enumerate(r.transcript) if role == "caller" and caller_words in t.lower()]
@@ -948,7 +955,7 @@ async def run_one(sc: Scenario, caller: AsyncOpenAI) -> dict:
     ended_by = ""
     t0 = time.time()
     async with AgentSession(llm=build_llm()) as session:
-        agent = Receptionist(clinic, info["context"])
+        agent = ReceptionistAgent(clinic, info["context"])
         await session.start(agent)
         # The greeting is spoken by code in the live call; put it in the history the same way.
         ctx = agent.chat_ctx.copy()
@@ -985,7 +992,9 @@ async def run_one(sc: Scenario, caller: AsyncOpenAI) -> dict:
             if agent.ended:  # end_call
                 ended_by = "agent"
                 break
-    audit = httpx.get(f"{config.CLINIC_API}/api/dashboard", params={"call_id": call_id}, timeout=30).json()["log"][::-1]
+    audit = httpx.get(
+        f"{config.CLINIC_API}/api/dashboard", params={"call_id": call_id, "key": security.view_key(call_id)}, timeout=30
+    ).json()["log"][::-1]
     run = Run(call_id, transcript, audit, ended_by)
     results = []
     for label, fn in sc.checks + [("read-back before every write", read_back_before_writes)]:
@@ -1022,8 +1031,6 @@ async def main() -> None:
     else:
         caller = AsyncOpenAI(base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"])
     chosen = [s for s in SCENARIOS if not args.scenario or s.name in args.scenario]
-    from clinic_agent import safety
-
     await safety.warm()  # the red-flag classifier's first call pays for auth (live calls warm it at call start too)
     out_dir = ROOT / "evals" / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1032,7 +1039,8 @@ async def main() -> None:
     rows = []
     for sc in chosen:
         for i in range(args.runs):
-            # A crash from the model provider (429 / timeout) isn't a verdict on the agent: retry that run, up to 3 tries.
+            # A crash from the model provider (429 / timeout) isn't a verdict on the agent: retry that run, up
+            # to 3 tries.
             # The number of tries is recorded with the run, so a retried pass is visible in the results.
             for attempt in range(3):
                 try:

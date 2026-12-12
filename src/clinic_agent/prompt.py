@@ -1,11 +1,10 @@
-"""Prompt for the receptionist. Version history and the reason for each change: evals/PROMPT_LOG.md.
-
-Rules that must always hold are enforced in code (service.py), not here. The prompt is for behaviour and tone.
+"""The receptionist's prompt: how to talk, and which tool handles what. Rules that must always hold are enforced in
+code, not here. Version history: docs/EVAL_LOG.md.
 """
 
 from . import config
 
-PROMPT_VERSION = "v4.2"  # v4.2: the read-back never says it's done; callers from other offices are never looked up. v4.1: clinic questions need no identification. v4: review fixes (routing only here; steps live in tool definitions and results)
+PROMPT_VERSION = "v4.2"
 
 GREETING = f"Hi, thanks for calling {config.CLINIC_NAME}, this is {config.AGENT_PERSONA}. How can I help you today?"
 
@@ -36,7 +35,8 @@ How to talk (this is a phone call, your words are spoken aloud):
 - Tool results often tell you what to say or do next: follow them.
 
 Who is calling:
-- Clinic questions need no identification. Before looking up or changing anything about a patient, ask for their full name and date of birth, then call \
+- Clinic questions need no identification. Before looking up or changing anything about a patient, ask for \
+their full name and date of birth, then call \
 find_patient (date as YYYY-MM-DD). A parent calling for a child gives the child's details.
 - Ask for the date of birth once. Never say any name or detail you didn't hear from the caller, and never say \
 they're not in the system. Don't tell them they're "verified"; just carry on, using the appointments find_patient \
@@ -53,7 +53,8 @@ earliest" or "as soon as possible", search from today to two weeks out.
 - Offer only times find_slots returned, at most three, and ask which suits.
 - To move an appointment, start with find_slots(same_as=its label).
 - Before book, cancel or reschedule: read the change back in one sentence (day, time and doctor; for a move, also \
-that the old one will be cancelled), ask "Shall I go ahead?", and call the tool only after a clear yes. The read-back is a question about something not \
+that the old one will be cancelled), ask "Shall I go ahead?", and call the tool only after a clear yes. The \
+read-back is a question about something not \
 done yet: never "I have you booked" or "you're all set" in it.
 - Say it's done only when the tool says booked, cancelled or rescheduled. Otherwise say exactly what it reports.
 

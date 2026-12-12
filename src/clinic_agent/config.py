@@ -1,4 +1,4 @@
-"""Settings. Secrets live outside the repo (default ~/.config/clinic-voice-agent/.env)."""
+"""Settings, read from the environment (a .env file for local runs; see .env.example)."""
 
 from __future__ import annotations
 
@@ -8,11 +8,8 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
-SECRETS_FILE = Path(os.environ.get("CLINIC_AGENT_ENV", "~/.config/clinic-voice-agent/.env")).expanduser()
-load_dotenv(SECRETS_FILE)
-load_dotenv()
-
 ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(Path(os.environ.get("CLINIC_AGENT_ENV", ROOT / ".env")).expanduser())
 
 # --- the fake clinic -------------------------------------------------------------------------
 CLINIC_NAME = os.environ.get("CLINIC_NAME", "Lakeside Family Clinic")
@@ -53,12 +50,11 @@ MIN_NOTICE_MINUTES = 120  # no bookings that start within 2 hours
 CHANGE_CUTOFF_HOURS = 24
 # What the caller is told when a request goes to the team (there is no live transfer). Said once per call.
 CALLBACK_WINDOW = "within 24 to 48 hours"
-REFILL_WINDOW = CALLBACK_WINDOW  # refills get the same window as every other request (real-call row #28)
+REFILL_WINDOW = CALLBACK_WINDOW  # refills get the same window as every other request
 BOOKING_HORIZON_DAYS = 14
 PART_OF_DAY = {"morning": (8, 12), "afternoon": (12, 17), "evening": (17, 24), "any": (0, 24)}
 MAX_SLOTS_RETURNED = 3
-# Identification: one date of birth per call, and one retry for a misheard name (spelled). A second, different date of
-# birth ends identification: it's guessing, and the real-call spec says never ask for the date of birth twice.
+# One date of birth per call, plus one spelled retry of the name; a second date of birth is guessing.
 MAX_VERIFY_ATTEMPTS = 2
 # Visit types the clinic books (clinic settings). The model picks one from this list from the caller's own words;
 # which doctor offers which type lives in the EHR (PractitionerRole), not in the prompt.
@@ -85,135 +81,42 @@ INSURANCE = {
     "Medicare": ["medicare"],
     "MassHealth": ["masshealth", "mass health", "medicaid"],
 }
+# Real carriers the clinic doesn't take whose names look like ones it does ("United American" vs "United",
+# "Medica" vs "Medicare"): checked first, so a near-miss is never read as in network.
+OTHER_CARRIERS = [
+    "united american",
+    "medica",
+    "humana",
+    "kaiser",
+    "oscar",
+    "molina",
+    "ambetter",
+    "wellcare",
+    "tricare",
+    "centene",
+]
 # Medicines the clinic never renews over the phone (controlled substances): the patient needs a visit.
-NO_PHONE_REFILLS = [
-    "oxycodone",
-    "hydrocodone",
-    "percocet",
-    "vicodin",
-    "codeine",
-    "tramadol",
-    "morphine",
-    "alprazolam",
-    "xanax",
-    "lorazepam",
-    "ativan",
-    "clonazepam",
-    "klonopin",
-    "diazepam",
-    "valium",
-    "adderall",
-    "amphetamine",
-    "methylphenidate",
-    "ritalin",
-    "vyvanse",
-    "zolpidem",
-    "ambien",
-    "oxycontin",
-    "norco",
-    "fentanyl",
-    "suboxone",
-    "buprenorphine",
-    "methadone",
-    "temazepam",
-    "concerta",
-    "focalin",
-    "dexedrine",
-    "lunesta",
-    "eszopiclone",
-    "carisoprodol",
-    "soma",
-    "phentermine",
-]
+NO_PHONE_REFILLS = (
+    "oxycodone hydrocodone percocet vicodin codeine tramadol morphine alprazolam xanax lorazepam ativan "
+    "clonazepam klonopin diazepam valium adderall amphetamine methylphenidate ritalin vyvanse zolpidem ambien "
+    "oxycontin norco fentanyl suboxone buprenorphine methadone temazepam concerta focalin dexedrine lunesta "
+    "eszopiclone carisoprodol soma phentermine"
+).split()
 # Medicines the clinic doesn't prescribe at all: a refill request is refused in code, never filed.
-NOT_PRESCRIBED = [
-    "semaglutide",
-    "ozempic",
-    "wegovy",
-    "tirzepatide",
-    "mounjaro",
-    "zepbound",
-    "saxenda",
-    "liraglutide",
-    "cannabis",
-    "marijuana",
-]
-# Words that name a plan type, not a carrier: "it's an HMO" says nothing about whether the clinic takes it.
-# Words that never name an insurance company: plan types, "not sure", and the small talk a model may pass by mistake
-# (check_insurance got "I'll take that one." as the carrier and called it not accepted, eval Wed 9 Dec).
-PLAN_WORDS = [
-    "hmo",
-    "ppo",
-    "epo",
-    "pos",
-    "hdhp",
-    "plan",
-    "insurance",
-    "through",
-    "work",
-    "my",
-    "employer",
-    "its",
-    "it",
-    "an",
-    "a",
-    "the",
-    "i",
-    "think",
-    "dont",
-    "know",
-    "not",
-    "sure",
-    "um",
-    "uh",
-    "card",
-    "health",
-    "ill",
-    "take",
-    "that",
-    "this",
-    "one",
-    "yes",
-    "please",
-    "ok",
-    "okay",
-    "is",
-    "with",
-    "from",
-    "have",
-    "got",
-    "me",
-    "works",
-    "go",
-    "ahead",
-    "sounds",
-    "good",
-    "great",
-    "fine",
-    "thanks",
-    "thank",
-    "you",
-]
+NOT_PRESCRIBED = (
+    "semaglutide ozempic wegovy tirzepatide mounjaro zepbound saxenda liraglutide cannabis marijuana"
+).split()
+# Words that never name a carrier: plan types, "not sure", and small talk the model may pass by mistake.
+PLAN_WORDS = (
+    "hmo ppo epo pos hdhp plan insurance through work my employer its it an a the i think dont know not sure um "
+    "uh card health ill take that this one yes please ok okay is with from have got me works go ahead sounds good "
+    "great fine thanks thank you"
+).split()
 # Of those, the words that make an answer about insurance (a plan type, "not sure", "through work"). An answer with
 # none of them ("I'll take that one.") isn't one, and doesn't use up the one ask for the company name.
-PLAN_TYPE_WORDS = [
-    "hmo",
-    "ppo",
-    "epo",
-    "pos",
-    "hdhp",
-    "plan",
-    "insurance",
-    "employer",
-    "work",
-    "card",
-    "health",
-    "sure",
-    "know",
-]
-# v2 (hill-climb step 1): writes need a code-checked read-back of the exact day + time. 0 reproduces v1.
+PLAN_TYPE_WORDS = ("hmo ppo epo pos hdhp plan insurance employer work card health sure know").split()
+# Ablation switches for the evals: turn a code check off to measure what it buys (docs/EVAL_LOG.md, v1-v3).
 READBACK_CHECK = os.environ.get("READBACK_CHECK", "1") == "1"
-# v3 (hill-climb step 2): find_patient refuses a date of birth / phone the caller never said. 0 = v2.
 GROUNDING_CHECK = os.environ.get("GROUNDING_CHECK", "1") == "1"
 # A caller turn whose speech-to-text confidence (mean word confidence) is below this is treated as unclear.
 # Untuned: set from Deepgram's docs, not from our calls.
@@ -228,16 +131,14 @@ CLINIC_NOW = os.environ.get("CLINIC_NOW", "")
 FHIR_BASE = os.environ.get("FHIR_BASE", "http://127.0.0.1:8080/fhir")
 FHIR_TIMEOUT_S = float(os.environ.get("FHIR_TIMEOUT_S", "4"))
 CLINIC_API = os.environ.get("CLINIC_API", "http://127.0.0.1:8791")
-DB_PATH = Path(os.environ.get("CLINIC_DB", ROOT / "logs" / "clinic.db"))
-LOG_DIR = Path(os.environ.get("LOG_DIR", ROOT / "logs"))
+DB_PATH = Path(os.environ.get("CLINIC_DB", ROOT / "data" / "clinic.db"))
 IDENTIFIER_SYSTEM = "urn:clinic-voice-agent:idempotency"
 
 # --- models ----------------------------------------------------------------------------------
-# "openrouter": OpenRouter (local dev). "vertex": Vertex AI with ADC (GCP VM). "gemini": Gemini API key.
+# "openrouter": OpenRouter. "vertex": Vertex AI with application default credentials. "gemini": Gemini API key.
 LLM_BACKEND = os.environ.get("LLM_BACKEND", "openrouter")
-# Multiplies the classifier / knowledge-base time budgets. 1 live (tight budgets, OpenRouter behind Vertex). Vertex-only
-# evals use 3: shared Vertex capacity sometimes takes 3-8 s, and without the fallback a slow "yes" check would count as
-# "not confirmed", which measures the network, not the agent (27 timeouts in one eval half, Thu 10 Dec).
+# Scales the classifier and knowledge-base time budgets. 1 for live calls; evals without the fallback provider use 3,
+# so a slow model isn't scored as "not confirmed".
 FASTLLM_BUDGET_SCALE = float(os.environ.get("FASTLLM_BUDGET_SCALE", "1"))
 OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "google/gemini-3.1-flash-lite")
 OPENROUTER_CONFIRM_MODEL = os.environ.get("OPENROUTER_CONFIRM_MODEL", "google/gemini-3.1-flash-lite")
@@ -254,4 +155,10 @@ FLUX_EOT_TIMEOUT_MS = int(os.environ.get("FLUX_EOT_TIMEOUT_MS", "2000"))
 TTS_MODEL = os.environ.get("TTS_MODEL", "aura-2-thalia-en")
 VOICE_FILLERS = os.environ.get("VOICE_FILLERS", "0") == "1"  # holding lines spoken by code while tools run
 MAX_CALL_SECONDS = int(os.environ.get("MAX_CALL_SECONDS", "300"))
-MAX_CONCURRENT_CALLS = int(os.environ.get("MAX_CONCURRENT_CALLS", "2"))
+AWAY_GRACE_SECONDS = 8  # after "are you still there?", before hanging up
+HOLD_GRACE_SECONDS = 20  # extra wait when the caller asked for a moment
+MAX_CONCURRENT_CALLS = int(os.environ.get("MAX_CONCURRENT_CALLS", "3"))
+CALLS_PER_IP_PER_HOUR = int(os.environ.get("CALLS_PER_IP_PER_HOUR", "10"))
+CALLS_PER_DAY = int(os.environ.get("CALLS_PER_DAY", "150"))
+# Shared secret between the voice worker and the Clinic API. Empty disables the check (local development only).
+WORKER_TOKEN = os.environ.get("CLINIC_WORKER_TOKEN", "")

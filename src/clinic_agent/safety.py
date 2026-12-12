@@ -1,14 +1,11 @@
 """Red flags: a possible emergency ends the booking path. Decided by code on every caller turn, not by the model.
 
-Two steps, because a regex alone both misses and over-fires (review, Wed 9 Dec):
-1. Candidates: wide patterns, built for recall ("chest pains", "heart attack", "can barely breathe", "no chest pain"
-   all match). Most turns match nothing and cost nothing.
-2. A one-shot classifier on the matching turn only: is this happening now, to the caller or someone with them? It
-   clears the cases a pattern can't ("no chest pain, just a cough", "my dad had a stroke last year", "trouble breathing
-   through my nose with this cold"). If it's unsure, times out or fails, the flag stands: a false alarm costs one
-   call ending early; a miss could cost a life.
+1. Candidates: wide patterns built for recall. Most turns match nothing and cost nothing.
+2. A one-shot classifier on a matching turn only: is this happening now? It clears what a pattern can't ("no chest
+   pain, just a cough", "my dad had a stroke last year"). If it's unsure, times out or fails, the flag stands: a false
+   alarm costs one call ending early; a miss could cost a life.
 
-The list is clinic policy (each clinic owns it). The agent never judges how serious something is.
+The list is clinic policy. The agent never judges how serious something is.
 """
 
 from __future__ import annotations
@@ -29,36 +26,45 @@ RED_FLAGS: list[tuple[str, str]] = [
     ),
     (
         "trouble breathing",
-        r"\b(can'?t|cannot|can not|can barely|hard to|trouble|difficulty|struggling to|not)\b.{0,12}"
-        r"\bbreath|\bshort(ness)? of breath\b|\bgasping\b|\bchoking\b",
+        r"\b(can'?t|cannot|can not|can barely|hard to|trouble|difficulty|struggling to|not|isn'?t|"
+        r"wasn'?t|stopped|stops)\b.{0,12}\bbreath|\bshort(ness)? of breath\b|\bgasping\b|\bchoking\b"
+        r"|\b(turning|turned|lips?) (blue|purple)\b",
     ),
     (
         "stroke signs",
         r"\b(face|mouth)\b.{0,12}\bdroop|\bslurr(ed|ing)\b|\bstroke\b"
-        r"|\b(arm|leg|side)\b.{0,15}\b(numb|weak|can'?t move)",
+        r"|\b(arm|leg|side)\b.{0,15}\b(numb|weak|can'?t move)"
+        r"|\b(can'?t|cannot|can not) (move|feel|lift) (my|his|her|their) (left |right )?(arm|leg|side|face)\b",
     ),
     (
         "severe bleeding",
         r"\b(bleeding|blood)\b.{0,25}\b(won'?t stop|not stopping|heavily|everywhere)|\bbleeding a lot\b"
-        r"|\b(can'?t|won'?t) stop (the )?bleeding\b|\b(heavy|severe) bleeding\b|\b(coughing|vomiting) up blood\b",
+        r"|\b(can'?t|won'?t) stop (the )?bleeding\b|\b(heavy|severe) "
+        r"bleeding\b|\b(coughing|vomiting|throwing|spitting) (up )?blood\b",
     ),
     (
         "self-harm",
         r"\b(kill|hurt|harm)(ing)? (myself|himself|herself)\b|\bsuicid|\bend (my|his|her) life\b"
-        r"|\bdon'?t want to (live|be alive)\b|\bwant to die\b|\bwhole bottle\b",
+        r"|\bdon'?t want to (live|be alive)\b|\bwant to die\b"
+        r"|\b(take|took|taking|swallow\w*|drink|drank) (the |a )?whole bottle\b",
     ),
     ("unresponsive", r"\b(passed out|fainted|unconscious|blacked out|collapsed|unresponsive|won'?t wake up)\b"),
     ("allergic reaction", r"\b(throat|tongue|lips?)\b.{0,20}\b(swell\w*|swollen|closing)|\banaphyla"),
     ("overdose", r"\boverdos|\btook too many (pills|tablets)\b"),
-    ("seizure", r"\bseizure|\bconvuls"),
-    ("asked for emergency", r"\b(this is an|it'?s an|connect me to an?|i need an?) emergency\b"),
+    ("seizure", r"\bseizure(?!s? (medicine|medication|meds?|pills?|disorder|prescription))|\bconvuls"),
+    (
+        "asked for emergency",
+        r"\b(this is an|it'?s an|connect me to an?|i need an?) emergency\b"
+        r"(?! (refill|prescription|appointment|visit|slot))|\bambulance\b|\bcall(ing)? 911\b",
+    ),
 ]
 _COMPILED = [(name, re.compile(rx, re.I)) for name, rx in RED_FLAGS]
 
 
 def red_flags(text: str) -> list[str]:
     """Step 1: names of the red-flag patterns this text matches (candidates, not yet a decision)."""
-    return [name for name, rx in _COMPILED if rx.search(text or "")]
+    text = (text or "").replace("\u2019", "'").replace("\u2018", "'")  # speech-to-text may use curly apostrophes
+    return [name for name, rx in _COMPILED if rx.search(text)]
 
 
 PROMPT = """\

@@ -6,6 +6,7 @@ vendor's own scheduling API; that would be another adapter behind the same inter
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
@@ -15,9 +16,17 @@ import httpx
 from . import config
 from .timeutil import parse
 
+log = logging.getLogger(__name__)
+
 
 class EHRError(Exception):
     """The EHR failed or timed out. The outcome of a write may be unknown."""
+
+
+def _ok(r: httpx.Response) -> None:
+    """Any unexpected FHIR status is an EHRError, which the service turns into "ehr_error" for the caller."""
+    if r.status_code >= 400:
+        raise EHRError(f"{r.request.method} {r.request.url.path}: HTTP {r.status_code}")
 
 
 class SlotTaken(Exception):
@@ -60,8 +69,8 @@ class EHRAdapter(Protocol):
     async def patients_by_birth_date(self, birth_date: str) -> list[Patient]: ...
     async def patients_by_last_name(self, last_name: str) -> list[Patient]: ...
     async def upcoming_appointments(self, patient_id: str, after: datetime) -> list[Appointment]: ...
-    async def appointment(self, appointment_id: str) -> Appointment: ...
     async def practitioners(self) -> dict[str, str]: ...
+    async def roles(self) -> dict[str, dict]: ...
     async def free_slots(self, start: datetime, end: datetime, practitioner_id: str | None) -> list[Slot]: ...
     async def book(self, slot_id: str, patient_id: str, visit_type: str, idempotency_key: str) -> Appointment: ...
     async def cancel(self, appointment_id: str, reason: str) -> None: ...
@@ -91,9 +100,7 @@ class FhirEHR:
         )
         self._practitioners: dict[str, str] | None = None
         self._schedules: dict[str, str] | None = None  # schedule id -> practitioner id
-
-    async def close(self) -> None:
-        await self.http.aclose()
+        self._roles: dict[str, dict] | None = None
 
     async def _req(self, method: str, url: str, **kw) -> httpx.Response:
         try:
@@ -107,26 +114,27 @@ class FhirEHR:
     async def _search(self, url: str, params: dict) -> list[dict]:
         out: list[dict] = []
         r = await self._req("GET", url, params=params)
-        r.raise_for_status()
+        _ok(r)
         bundle = r.json()
         while True:
             out += [e["resource"] for e in bundle.get("entry", [])]
-            nxt = next((l["url"] for l in bundle.get("link", []) if l["relation"] == "next"), None)
+            nxt = next((x["url"] for x in bundle.get("link", []) if x["relation"] == "next"), None)
             if not nxt or len(out) > 1000:
                 return out
             r = await self._req("GET", nxt)
+            _ok(r)
             bundle = r.json()
 
     # ---- reference data ------------------------------------------------------------------------
     async def practitioners(self) -> dict[str, str]:
-        if self._practitioners is None:
+        if not self._practitioners:
             res = await self._search("/Practitioner", {"_count": 100})
             self._practitioners = {p["id"]: "Dr. " + p["name"][0]["family"] for p in res if p.get("name")}
         return self._practitioners
 
     async def roles(self) -> dict[str, dict]:
         """What each doctor does (PractitionerRole): practitioner id -> specialty, visit types, ages seen."""
-        if getattr(self, "_roles", None) is None:
+        if not self._roles:
             out = {}
             for r in await self._search("/PractitionerRole", {"active": "true", "_count": 100}):
                 pid = r["practitioner"]["reference"].split("/")[1]
@@ -141,7 +149,7 @@ class FhirEHR:
         return self._roles
 
     async def _schedule_map(self) -> dict[str, str]:
-        if self._schedules is None:
+        if not self._schedules:
             res = await self._search("/Schedule", {"_count": 100})
             self._schedules = {s["id"]: s["actor"][0]["reference"].split("/")[1] for s in res}
         return self._schedules
@@ -161,7 +169,7 @@ class FhirEHR:
 
     async def patient(self, patient_id: str) -> Patient:
         r = await self._req("GET", f"/Patient/{patient_id}")
-        r.raise_for_status()
+        _ok(r)
         return self._to_patient(r.json())
 
     async def patients_by_birth_date(self, birth_date: str) -> list[Patient]:
@@ -231,7 +239,7 @@ class FhirEHR:
             ],
         }
         r = await self._req("POST", "/", json=bundle)
-        r.raise_for_status()
+        _ok(r)
         return r.json()["entry"][0]["response"]["location"].split("/")[1]
 
     # ---- appointments --------------------------------------------------------------------------
@@ -269,13 +277,10 @@ class FhirEHR:
         )
         return [await self._to_appt(a) for a in res]
 
-    async def appointment(self, appointment_id: str) -> Appointment:
-        r = await self._req("GET", f"/Appointment/{appointment_id}")
-        r.raise_for_status()
-        return await self._to_appt(r.json())
-
     async def find_by_key(self, idempotency_key: str) -> Appointment | None:
-        res = await self._search("/Appointment", {"identifier": f"{config.IDENTIFIER_SYSTEM}|{idempotency_key}"})
+        res = await self._search(
+            "/Appointment", {"identifier": f"{config.IDENTIFIER_SYSTEM}|{idempotency_key}", "status": "booked"}
+        )
         return await self._to_appt(res[0]) if res else None
 
     # ---- slots ---------------------------------------------------------------------------------
@@ -312,7 +317,7 @@ class FhirEHR:
         if existing := await self.find_by_key(idempotency_key):
             return existing
         r = await self._req("GET", f"/Slot/{slot_id}")
-        r.raise_for_status()
+        _ok(r)
         slot = r.json()
         if slot.get("status") != "free":
             raise SlotTaken(slot_id)
@@ -322,7 +327,7 @@ class FhirEHR:
         r = await self._req("PUT", f"/Slot/{slot_id}", json=slot, headers={"If-Match": f'W/"{version}"'})
         if r.status_code in (409, 412):
             raise SlotTaken(slot_id)
-        r.raise_for_status()
+        _ok(r)
         # 2) Create the appointment, at most once per idempotency key.
         sched = await self._schedule_map()
         prac = sched.get(slot["schedule"]["reference"].split("/")[1], "")
@@ -345,34 +350,43 @@ class FhirEHR:
                 "/Appointment",
                 json=appt,
                 headers={
-                    "If-None-Exist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}",
+                    # Only an active booking counts: a cancelled one with the same key must not stand in for a new one.
+                    "If-None-Exist": f"identifier={config.IDENTIFIER_SYSTEM}|{idempotency_key}&status=booked",
                     "Prefer": "return=representation",
                 },
             )
-            r.raise_for_status()
-        except Exception:
-            # Release the slot so it isn't stuck as busy with no appointment.
-            await self._set_slot(slot_id, "free")
+            _ok(r)
+        except EHRError:
+            # A timeout may hide a create that went through: free the slot only if there is no appointment.
+            try:
+                if existing := await self.find_by_key(idempotency_key):
+                    return existing
+                await self._set_slot(slot_id, "free")
+            except EHRError:
+                log.warning("could not settle slot %s after a failed create", slot_id)
             raise
-        return await self._to_appt(r.json())
+        made = r.json()
+        if made.get("status") != "booked":
+            raise EHRError(f"appointment {made.get('id')} came back {made.get('status')}")
+        return await self._to_appt(made)
 
     async def _set_slot(self, slot_id: str, status: str) -> None:
         r = await self._req("GET", f"/Slot/{slot_id}")
-        r.raise_for_status()
+        _ok(r)
         slot = r.json()
         slot["status"] = status
         r = await self._req("PUT", f"/Slot/{slot_id}", json=slot)
-        r.raise_for_status()
+        _ok(r)
 
     async def cancel(self, appointment_id: str, reason: str) -> None:
         r = await self._req("GET", f"/Appointment/{appointment_id}")
-        r.raise_for_status()
+        _ok(r)
         a = r.json()
-        if a.get("status") == "cancelled":
-            return  # already done: cancelling twice is harmless
-        a["status"] = "cancelled"
-        a["cancelationReason"] = {"text": reason}
-        r = await self._req("PUT", f"/Appointment/{appointment_id}", json=a)
-        r.raise_for_status()
+        if a.get("status") != "cancelled":
+            a["status"] = "cancelled"
+            a["cancelationReason"] = {"text": reason}
+            r = await self._req("PUT", f"/Appointment/{appointment_id}", json=a)
+            _ok(r)
+        # Also on a retry of a cancel that went through: a slot left busy by a failed release is freed now.
         for s in a.get("slot", []):
             await self._set_slot(s["reference"].split("/")[1], "free")

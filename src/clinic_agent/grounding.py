@@ -1,11 +1,7 @@
-"""Argument grounding: values the agent passes to a tool must appear in what the caller actually said. v3: the date
-of birth and phone for find_patient (stops the model filling in a birthday the caller never gave, finding 4). v5: the
-medicine and pharmacy for a refill, and every phone or fax number the caller gave must reach the front-desk ticket.
-v6 (review, Wed 9 Dec): phone numbers are cut at spoken-group boundaries (no more "617 555 0199. One more thing" ->
-1755501991), a corrected number replaces the wrong one, spelled-out medicine names count, generic pharmacy words don't.
+"""Argument grounding: values the agent passes to a tool must appear in what the caller said.
 
-Lenient on purpose: it only asks "were these numbers said somewhere?", in digits ("3/14/1990", "March 14th 1990")
-or words ("march fourteenth nineteen ninety", "nineteen eighty five", "eight five seven, five five five...")."""
+Lenient on purpose: it only asks "was this said somewhere?", in digits ("3/14/1990", "March 14th 1990") or words
+("march fourteenth nineteen ninety", "eight five seven, five five five...")."""
 
 from __future__ import annotations
 
@@ -41,20 +37,7 @@ TENS = {
     "twentieth": 20,
     "thirtieth": 30,
 }
-MONTHS = [
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-]
+MONTHS = ("january february march april may june july august september october november december").split()
 
 
 def _tokens(text: str) -> list[str]:
@@ -108,9 +91,11 @@ def numbers(text: str) -> set[int]:
             i += 1
         if big:
             out.add(total + sum(groups))
-        for a, b in zip(groups, groups[1:]):
+        for j, (a, b) in enumerate(zip(groups, groups[1:], strict=False)):
             if 10 <= a <= 20 and b >= 10:
                 out.add(a * 100 + b)  # "nineteen eighty five"
+            elif 10 <= a <= 20 and b == 0 and j + 2 < len(groups) and groups[j + 2] < 10:
+                out.add(a * 100 + groups[j + 2])  # "twenty oh one"
         out.update(groups)
         if not groups and not big:
             i += 1
@@ -122,7 +107,11 @@ def said_date(text: str, d: date) -> bool:
     low = text.lower()
     month = MONTHS[d.month - 1]
     month_said = bool(re.search(rf"\b{month[:3]}", low)) or d.month in nums
-    return d.year in nums and d.day in nums and month_said
+    # A two-digit year ("3/14/90", "March fourteenth, ninety") only when no full year was said, and not when the
+    # number is just the day ("12/19/1970" doesn't ground 2019-12-19).
+    four_digit = any(n >= 1000 for n in nums)
+    year_said = d.year in nums or (not four_digit and d.year % 100 in nums and d.year % 100 != d.day)
+    return year_said and d.day in nums and month_said
 
 
 def spoken_digits(text: str) -> str:
@@ -150,12 +139,21 @@ def spoken_digits(text: str) -> str:
 
 
 def said_phone(turns: list[str], phone: str) -> bool:
-    want = re.sub(r"\D", "", phone)[-7:]
+    """Did the caller give this number (and not correct it away)? Whole 10-digit numbers are compared with the
+    area code; a 7-digit number only with what the caller said without one."""
+    want = re.sub(r"\D", "", phone)
+    want = want[-10:] if len(want) >= 10 else want
+    if len(want) == 10:
+        return want in numbers_given(turns)
     return len(want) == 7 and any(want in spoken_digits(t) for t in turns)
 
 
 _HARD_STOP = re.compile(r"[;?!/:]|\.(?!\d)")  # sentence ends, dates (12/10/2026) and times (9:30) aren't phone numbers
-_OPENS_WITH_CORRECTION = re.compile(r"\W*(no|sorry|actually|wait|oops|i mean|correction)\b", re.I)
+_OPENS_WITH_CORRECTION = re.compile(
+    r"\W*((oh|um|uh|ah|oops)\W+)?(no|sorry|actually|wait|oops|i mean|correction|my mistake"
+    r"|my bad)\b",
+    re.I,
+)
 _CORRECTION = re.compile(r"\b(sorry|no wait|wait|i mean|actually|correction|not that|scratch that)\b|^\s*no\b", re.I)
 
 
@@ -186,7 +184,8 @@ def _digit_groups(segment: str) -> list[list[str]]:
 
 
 def phone_numbers(text: str) -> list[str]:
-    """Phone or fax numbers said in one turn, in order: 10 digits made of whole spoken groups ("six one seven, 555 0199",
+    """Phone or fax numbers said in one turn, in order: 10 digits made of whole spoken groups ("six one seven,
+    555 0199",
     "1 800 555 0199" -> 8005550199). A run of digits that can't be cut into exactly 10 at group boundaries (a date of
     birth, "12 10 2026") isn't a phone number. If the caller corrects themselves ("0198, sorry, 0199"), only the
     corrected number is kept."""
@@ -212,11 +211,12 @@ def phone_numbers(text: str) -> list[str]:
 
 def numbers_given(turns: list[str]) -> list[str]:
     """Every phone or fax number the caller gave over the call, minus ones they corrected: a later turn that opens with
-    a correction ("no, it's ...", "sorry, 617 555 0199") replaces the number from the turn before."""
+    a correction ("no, it's ...", "oh sorry, 617 555 0199") replaces the number from the turn before when both share
+    the area code. "No, call me back on 857 ..." after a 617 fax number is a second number, and both are kept."""
     out: list[str] = []
     for t in turns:
         nums = phone_numbers(t)
-        if nums and out and _OPENS_WITH_CORRECTION.match(t):
+        if nums and out and _OPENS_WITH_CORRECTION.match(t) and nums[0][:3] == out[-1][:3]:
             out.pop()
         out.extend(n for n in nums if n not in out)
     return out
@@ -266,6 +266,16 @@ def _words(text: str) -> list[str]:
     """Words, with spelled-out letters joined back up ("t-i-z-a-n-i-d-i-n-e", "T I Z A N I D I N E")."""
     text = re.sub(r"\b([a-z])(?:[\s.-]+)(?=[a-z]\b)", r"\1", text.lower())
     return re.findall(r"[a-z0-9]+", text)
+
+
+def said_name(turns: list[str], name: str) -> bool:
+    """Was every part of this name said (or spelled) by the caller? Allows speech-to-text near misses ("Sha",
+    "Shah")."""
+    said = {w for t in turns for w in _words(t)}
+    parts = [w for w in _words(name) if len(w) >= 2]
+    return bool(parts) and all(
+        any(w == s or difflib.SequenceMatcher(None, w, s).ratio() >= 0.75 for s in said) for w in parts
+    )
 
 
 def said_words(turns: list[str], phrase: str) -> bool:

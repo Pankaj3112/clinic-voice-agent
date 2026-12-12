@@ -3,8 +3,10 @@
 import asyncio
 from datetime import datetime
 
+from conftest import MemStore
+
 from clinic_agent import config, grounding, timeutil
-from clinic_agent.service import Receptionist
+from clinic_agent.service import ClinicService
 
 TZ = config.CLINIC_TZ
 
@@ -34,15 +36,13 @@ def test_opening_hours():
 
 
 def test_insurance_is_a_lookup_in_code():
-    class NoStore:
-        def set_state(self, *a):
-            pass
-
-    desk = Receptionist(ehr=None, store=NoStore())
+    desk = ClinicService(ehr=None, store=MemStore())
     check = lambda carrier: asyncio.run(desk.check_insurance("c", carrier))  # noqa: E731
     assert check("BCBS")["carrier"] == "Blue Cross Blue Shield"
     assert check("United Healthcare")["status"] == "accepted"
     assert check("Medicare and TriCare")["status"] == "accepted"
+    assert check("United American")["status"] == "not_accepted"
+    assert check("Medica")["status"] == "not_accepted"
     assert check("Christus Health")["status"] == "not_accepted"
 
 
@@ -74,18 +74,8 @@ def test_controlled_check_doesnt_fire_on_lookalikes():
 
 
 def test_insurance_never_reads_a_plan_type_as_a_no():
-    class MemStore:
-        def __init__(self):
-            self.d = {}
-
-        def set_state(self, c, k, v):
-            self.d[k] = v
-
-        def state(self, c, k, default=None):
-            return self.d.get(k, default)
-
     def check(carrier):
-        return asyncio.run(Receptionist(ehr=None, store=MemStore()).check_insurance("c", carrier))["status"]
+        return asyncio.run(ClinicService(ehr=None, store=MemStore()).check_insurance("c", carrier))["status"]
 
     assert check("Etna") == "accepted"  # misheard carrier
     assert check("HMO") == "need_carrier"
@@ -106,7 +96,7 @@ def _desk(tmp_path):
 
     store = Store(tmp_path / "t.db")
     store.start_call("c")
-    return Receptionist(ehr=None, store=store), store
+    return ClinicService(ehr=None, store=store), store
 
 
 def test_callback_window_said_once_and_not_skipped(tmp_path, monkeypatch):
@@ -169,19 +159,9 @@ def test_unverified_caller_gets_a_task_from_code(tmp_path, monkeypatch):
 
 
 def test_insurance_needs_an_answer_not_small_talk():
-    class MemStore:
-        def __init__(self):
-            self.d = {}
-
-        def set_state(self, c, k, v):
-            self.d[k] = v
-
-        def state(self, c, k, default=None):
-            return self.d.get(k, default)
-
     def check(carrier, caller, agent):
         ctx = {"caller_said": caller, "agent_said": agent}
-        return asyncio.run(Receptionist(ehr=None, store=MemStore()).check_insurance("c", carrier, ctx))["status"]
+        return asyncio.run(ClinicService(ehr=None, store=MemStore()).check_insurance("c", carrier, ctx))["status"]
 
     picked = ["I'd like a new patient visit", "I'll take that one."]
     assert check("I'll take that one.", picked, ["Monday at 1 or Wednesday at 1:30?"]) == "not_said"
@@ -246,17 +226,7 @@ def test_handoff_asks_for_what_the_team_needs_first(tmp_path):
 
 
 def test_small_talk_doesnt_use_up_the_insurance_ask():
-    class MemStore:
-        def __init__(self):
-            self.d = {}
-
-        def set_state(self, c, k, v):
-            self.d[k] = v
-
-        def state(self, c, k, default=None):
-            return self.d.get(k, default)
-
-    desk = Receptionist(ehr=None, store=MemStore())
+    desk = ClinicService(ehr=None, store=MemStore())
     ctx = {"caller_said": ["I'll take that one.", "It's an HMO through work"], "agent_said": ["What's your insurance?"]}
     assert asyncio.run(desk.check_insurance("c", "I'll take that one.", ctx))["status"] == "not_said"
     assert asyncio.run(desk.check_insurance("c", "HMO through work", ctx))["status"] == "need_carrier"
@@ -274,6 +244,9 @@ def test_plain_yes_only_when_the_classifier_cant_answer():
         "Mm-hmm",
         "Actually Tuesday",
         "Okay",
+        "Yes, don't cancel it",
+        "Yes, the 2 pm one",
+        "Yes. No wait, Thursday",
     ]:
         assert not plain_yes(other), other
 
@@ -289,9 +262,9 @@ def test_closed_clinic_promises_the_reopening_not_the_window(tmp_path, monkeypat
 def test_garble_never_ends_the_call():
     """Row #73: a garbled reply to "anything else?" isn't a goodbye; code refuses end_call until a clear turn (or a
     third unclear one in a row)."""
-    from clinic_agent.agent import Receptionist as Voice
+    from clinic_agent.agent import ReceptionistAgent
 
-    agent = Voice(clinic=None, context="")
+    agent = ReceptionistAgent(clinic=None, context="")
     asyncio.run(agent.check_turn("no that's uh mm", confidence=0.3, unsure_words=[]))
     assert "Not ended" in asyncio.run(agent.end_call(None)) and not agent.ended
     asyncio.run(agent.check_turn("no, that's all, bye", confidence=0.95, unsure_words=[]))
@@ -313,6 +286,10 @@ def test_callers_from_other_offices_are_never_looked_up(tmp_path):
         "I need to book an appointment",
         "Can you send my refill to the pharmacy on Elm",
         "I'm a patient of Dr. Mehta",
+        "I got a call from your office about my results",
+        "I'm calling with a question about my lab results",
+        "I'm calling from my car, sorry",
+        "Calling about my insurance, is Aetna in network?",
     ]:
         assert not THIRD_PARTY.search(said.lower()), said
     desk, store = _desk(tmp_path)
@@ -341,11 +318,58 @@ def test_a_caller_asking_for_a_moment_is_left_alone():
 
 
 def test_pushing_on_timing_after_a_handoff_gets_a_note():
-    from clinic_agent.agent import Receptionist as Voice
+    from clinic_agent.agent import ReceptionistAgent
 
-    agent = Voice(clinic=None, context="")
+    agent = ReceptionistAgent(clinic=None, context="")
     assert not asyncio.run(agent.check_turn("That's too late, I need someone today.")).notes  # nothing handed over yet
     agent._handed = True
     notes = asyncio.run(agent.check_turn("That's too late, I need someone today. Why can't you transfer me?")).notes
     assert notes and "soon" in notes[0]
     assert not asyncio.run(agent.check_turn("No, that's everything, thanks.")).notes
+
+
+def test_readback_must_match_day_and_time():
+    from clinic_agent.service import is_readback
+
+    tz = config.CLINIC_TZ
+    a, c = datetime(2026, 12, 15, 10, 30, tzinfo=tz), datetime(2026, 12, 1, 9, 0, tzinfo=tz)
+    assert is_readback("Tuesday the 15th at 10:30 with Dr. Lee, shall I book it?", a)
+    assert is_readback("Tuesday at ten thirty, shall I go ahead?", a)
+    assert not is_readback("Tuesday at ten, shall I go ahead?", a)
+    assert not is_readback("Tuesday the 16th at 10:30, shall I go ahead?", a)
+    assert is_readback("the first at 9 am, okay?", c)
+    assert not is_readback("the twenty first at 9 am, okay?", c)
+
+
+def test_a_different_first_name_never_verifies():
+    from clinic_agent.service import name_score
+
+    assert name_score("Lily Murphy", "Liam", "Murphy") < 0.72
+    assert name_score("Jane Smith", "John", "Smith") < 0.72
+    assert name_score("Liz Brown", "Elizabeth", "Brown") >= 0.72
+    assert name_score("Maria Garsia", "Maria", "Garcia") >= 0.72
+
+
+def test_readback_rejects_any_conflicting_date_part():
+    from clinic_agent.service import is_readback
+
+    a = datetime(2026, 12, 15, 10, 30, tzinfo=config.CLINIC_TZ)
+    assert is_readback("Tuesday, December 15 at 10:30 am, shall I go ahead?", a)
+    assert is_readback("Tuesday at ten thirty, may I book it?", a)
+    assert not is_readback("Wednesday the 15th at 10:30, okay?", a)
+    assert not is_readback("Tuesday December 22 at 10:30, okay?", a)
+    assert not is_readback("Tuesday at 10:30 pm, okay?", a)
+
+
+def test_a_lookalike_carrier_the_caller_said_is_never_in_network():
+    def check(carrier, said):
+        r = asyncio.run(
+            ClinicService(ehr=None, store=MemStore()).check_insurance(
+                "c", carrier, {"caller_said": [said], "agent_said": ["What's the name of your insurance?"]}
+            )
+        )
+        return r["status"], r.get("carrier")
+
+    assert check("United", "It's United American") == ("not_accepted", "United American")
+    assert check("Medicare", "I have Medica") == ("not_accepted", "Medica")
+    assert check("Blue Cross Blue Shield", "Anthem") == ("accepted", "Blue Cross Blue Shield")

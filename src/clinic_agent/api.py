@@ -8,28 +8,34 @@ Run: uv run uvicorn clinic_agent.api:app --port 8791
 from __future__ import annotations
 
 import inspect
+import logging
 import os
+import re
 import secrets
 import time
-from datetime import date, datetime, time as dtime, timedelta
+from collections import defaultdict, deque
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, timeutil
+from . import config, security, timeutil
 from .ehr import EHRError, FhirEHR
-from .service import Receptionist
+from .service import ClinicService
 from .store import Store
 
+log = logging.getLogger(__name__)
+SEEDED = re.compile(r"p\d+$")  # patient ids made by scripts/seed.py
 STATIC = Path(__file__).parent / "static"
 store = Store()
 ehr = FhirEHR()
-desk = Receptionist(ehr, store)
+desk = ClinicService(ehr, store)
 
-app = FastAPI(title="clinic-voice-agent", docs_url="/docs", redoc_url=None)
+app = FastAPI(title="clinic-voice-agent", docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 # Tools the LLM may call. Some get `ctx` from the worker's code, never from the LLM: the read-back and the caller's
@@ -57,13 +63,29 @@ class ToolCall(BaseModel):
     ctx: dict = {}  # filled by worker code, never by the LLM: {"readback", "reply", "turn"}
 
 
+def worker_only(req: Request) -> None:
+    if not security.is_worker(req.headers.get("authorization"), req.client.host if req.client else None):
+        raise HTTPException(401, "worker token required")
+
+
+def open_call(call_id: str) -> dict:
+    call = store.call(call_id)
+    if not call:
+        raise HTTPException(404, "unknown call")
+    if call["ended_at"]:
+        raise HTTPException(409, "call has ended")
+    return call
+
+
 class CallStart(BaseModel):
     call_id: str | None = None
 
 
-@app.post("/api/calls")
+@app.post("/api/calls", dependencies=[Depends(worker_only)])
 async def start_call(body: CallStart) -> dict:
     call_id = body.call_id or "call-" + secrets.token_hex(4)
+    if store.call(call_id):
+        raise HTTPException(409, "call id already used")
     store.start_call(call_id)
     try:
         doctors = await desk.doctors_block()
@@ -78,18 +100,17 @@ async def start_call(body: CallStart) -> dict:
     return {"call_id": call_id, "context": context, "clinic": config.CLINIC_NAME, "keyterms": names}
 
 
-@app.post("/api/calls/{call_id}/end")
+@app.post("/api/calls/{call_id}/end", dependencies=[Depends(worker_only)])
 async def end_call(call_id: str) -> dict:
     store.end_call(call_id)
     return {"ok": True}
 
 
-@app.post("/api/calls/{call_id}/tools/{name}")
+@app.post("/api/calls/{call_id}/tools/{name}", dependencies=[Depends(worker_only)])
 async def call_tool(call_id: str, name: str, body: ToolCall) -> dict:
     if name not in TOOLS:
         raise HTTPException(404, f"unknown tool {name}")
-    if not store.call(call_id):
-        raise HTTPException(404, "unknown call")
+    open_call(call_id)
     t = time.perf_counter()
     args = dict(body.args)
     fn = getattr(desk, name)
@@ -108,6 +129,13 @@ async def call_tool(call_id: str, name: str, body: ToolCall) -> dict:
                 "changed; offer a callback from the front desk (handoff).",
                 "detail": str(e),
             }
+        except Exception:
+            log.exception("tool %s failed", name)  # a bug: the model gets the same safe answer, never a stack trace
+            result = {
+                "status": "error",
+                "message": "Something went wrong on our side. Don't claim anything changed; "
+                "offer a callback from the front desk (handoff).",
+            }
     ms = round((time.perf_counter() - t) * 1000)
     # Audit: who (call), what (tool + args), result, how long. The classifier verdict is kept for writes.
     logged_args = {
@@ -125,13 +153,14 @@ async def call_tool(call_id: str, name: str, body: ToolCall) -> dict:
     return {**result, "ms": ms}
 
 
-@app.post("/api/calls/{call_id}/transcript")
+@app.post("/api/calls/{call_id}/transcript", dependencies=[Depends(worker_only)])
 async def add_transcript(call_id: str, body: dict) -> dict:
+    open_call(call_id)
     store.add_transcript(call_id, body.get("role", ""), body.get("text", ""))
     return {"ok": True}
 
 
-@app.post("/api/calls/{call_id}/note")
+@app.post("/api/calls/{call_id}/note", dependencies=[Depends(worker_only)])
 async def add_note(call_id: str, body: dict) -> dict:
     """What code put in the model's context (a per-turn note, or the context size at call start): shown in the
     dashboard's log so you can see what the model saw, not only what it did."""
@@ -146,15 +175,20 @@ _names: dict | None = None
 
 
 @app.get("/api/dashboard")
-async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
-    call_id = call_id or store.latest_call()
-    d = date.fromisoformat(day) if day else timeutil.now().date()
+async def dashboard(call_id: str | None = None, key: str | None = None, day: str | None = None) -> dict:
+    # A browser sees only the call it started: the view key comes from /api/session.
+    if call_id and not security.can_view(call_id, key):
+        call_id = None
+    try:
+        d = date.fromisoformat(day) if day else timeutil.now().date()
+    except ValueError:
+        raise HTTPException(400, "day must be YYYY-MM-DD") from None
     while not timeutil.is_open_day(d):
         d += timedelta(days=1)
     start = datetime.combine(d, dtime(0), config.CLINIC_TZ)
-    docs = await ehr.practitioners()
-    sched = await ehr._schedule_map()
     try:
+        docs = await ehr.practitioners()
+        sched = await ehr._schedule_map()
         r = await ehr._search(
             "/Slot",
             {
@@ -172,7 +206,7 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
             },
         )
     except EHRError:
-        r, appts = [], []
+        docs, sched, r, appts = {}, {}, [], []
 
     # Staff view: show who each booking is for (first name + last initial), like a front-desk calendar.
     def patient_of(a: dict) -> str:
@@ -202,18 +236,20 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
             }
         except EHRError:
             _names = {}
+    log = store.audit_log(call_id, 50) if call_id else []
+    mine = {a["result"].get("appointment_id") for a in log if a["result"].get("appointment_id")}
     by_slot = {}
     for a in appts:
         pid = patient_of(a)
+        # Names only for the seeded fake patients (ids p01...) and this call's own bookings: someone who registers on
+        # the public demo is never shown to other visitors.
+        shown = SEEDED.match(pid) or a["id"] in mine
         for s in a.get("slot", []):
             by_slot[s["reference"].split("/")[1]] = {
-                "patient": pid,
-                "name": (_names or {}).get(pid, ""),
-                "id": a["id"],
+                "name": (_names or {}).get(pid, "") if shown else "",
+                "mine": a["id"] in mine,
                 "type": (a.get("appointmentType") or {}).get("text", ""),
             }
-    log = store.audit_log(call_id, 50) if call_id else []
-    mine = {a["result"].get("appointment_id") for a in log if a["result"].get("appointment_id")}
     cols: dict[str, list] = {name: [] for name in docs.values()}
     for s in r:
         doc = docs.get(sched.get(s["schedule"]["reference"].split("/")[1], ""), "?")
@@ -224,7 +260,7 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
                 "status": s["status"],
                 "slot": s["id"],
                 "appt": by_slot.get(s["id"]),
-                "mine": (by_slot.get(s["id"]) or {}).get("id") in mine,
+                "mine": (by_slot.get(s["id"]) or {}).get("mine", False),
             }
         )
     return {
@@ -235,7 +271,6 @@ async def dashboard(call_id: str | None = None, day: str | None = None) -> dict:
         "calendar": cols,
         "log": log,
         "transcript": store.transcript(call_id) if call_id else [],
-        "tasks": store.tasks(10),
         "call_tasks": store.call_tasks(call_id) if call_id else [],
     }
 
@@ -251,11 +286,36 @@ async def healthz() -> dict:
     return {"ok": True}
 
 
+_sessions_by_ip: dict[str, deque] = defaultdict(deque)
+_sessions_today: deque = deque()
+_rooms: dict[str, float] = {}  # sessions handed out: room -> time, until the call ends or could no longer be running
+
+
+def _admit(ip: str) -> float:
+    """Each call costs speech-to-text, TTS and LLM time: cap calls per IP, per day and at once."""
+    now = time.time()
+    for q, window in ((_sessions_by_ip[ip], 3600), (_sessions_today, 86400)):
+        while q and q[0] < now - window:
+            q.popleft()
+    if len(_sessions_by_ip[ip]) >= config.CALLS_PER_IP_PER_HOUR or len(_sessions_today) >= config.CALLS_PER_DAY:
+        raise HTTPException(429, "The demo's call limit is reached for now. Please try again later.")
+    for room, at in list(_rooms.items()):
+        if at < now - config.MAX_CALL_SECONDS - 60 or (store.call(room) or {}).get("ended_at"):
+            del _rooms[room]
+    if len(_rooms) >= config.MAX_CONCURRENT_CALLS:  # counted when the session is handed out, not when the call starts
+        raise HTTPException(429, "Nora is on other calls right now. Please try again in a few minutes.")
+    _sessions_by_ip[ip].append(now)
+    _sessions_today.append(now)
+    return now
+
+
 @app.post("/api/session")
 async def create_session(req: Request) -> dict:
     from livekit import api as lkapi
 
+    at = _admit(req.client.host if req.client else "")  # behind a proxy, uvicorn --proxy-headers sets the client
     room = "clinic-" + secrets.token_hex(4)
+    _rooms[room] = at
     token = (
         lkapi.AccessToken()
         .with_identity("caller-" + secrets.token_hex(3))
@@ -271,4 +331,10 @@ async def create_session(req: Request) -> dict:
         )
         .to_jwt()
     )
-    return {"url": os.environ["LIVEKIT_URL"], "token": token, "room": room, "max_call_seconds": config.MAX_CALL_SECONDS}
+    return {
+        "url": os.environ["LIVEKIT_URL"],
+        "token": token,
+        "room": room,
+        "key": security.view_key(room),
+        "max_call_seconds": config.MAX_CALL_SECONDS,
+    }

@@ -30,7 +30,7 @@ from livekit.agents import (
 )
 from livekit.plugins import deepgram, noise_cancellation, openai, silero
 
-from . import config, safety
+from . import config, safety, security
 from .prompt import GREETING, PROMPT_VERSION, build_instructions
 
 log = logging.getLogger("agent")
@@ -41,7 +41,7 @@ class ClinicClient:
 
     def __init__(self, call_id: str, base: str = config.CLINIC_API) -> None:
         self.call_id = call_id
-        self.http = httpx.AsyncClient(base_url=base, timeout=30)
+        self.http = httpx.AsyncClient(base_url=base, timeout=30, headers=security.worker_headers())
 
     async def start(self) -> dict:
         r = await self.http.post("/api/calls", json={"call_id": self.call_id})
@@ -94,13 +94,7 @@ class ClinicClient:
             await self.http.aclose()
 
 
-# Writes and the statuses that mean they went through.
-WRITES = {
-    "book": ("booked",),
-    "cancel": ("cancelled",),
-    "reschedule": ("rescheduled",),
-    "request_refill": ("requested", "needs_visit", "not_offered"),
-}
+WRITES = {"book", "cancel", "reschedule", "request_refill"}
 
 
 def _out(result: dict) -> str:
@@ -112,10 +106,8 @@ def _out(result: dict) -> str:
     return json.dumps(result)
 
 
-# Spoken by code the moment a tool starts, so the caller never sits in silence while the EHR and the second LLM
-# trip run. Fixed text (no LLM), a few variants so it doesn't sound robotic. Not added to the chat history.
-# Kept short, and the tool waits for it to finish (up to FILLER_WAIT_S) before returning, so the answer never
-# cuts the holding line off mid-sentence (seen on a live call, Fri 4 Dec).
+# Spoken by code when a tool starts, so the line is never silent; not added to the history. The tool's result waits
+# up to FILLER_WAIT_S for it to finish, so the answer never cuts it off mid-sentence.
 FILLERS = {
     "find_patient": ["One moment.", "Let me find you."],
     "get_appointments": ["One sec.", "Let me check."],
@@ -139,16 +131,17 @@ class TurnCheck:
     notes: list[str] = field(default_factory=list)  # added to the conversation for the model, and kept
 
 
-class Receptionist(Agent):
+class ReceptionistAgent(Agent):
     def __init__(self, clinic: ClinicClient, context: str) -> None:
         super().__init__(instructions=build_instructions(context))
         self.clinic = clinic
         self._filler_n = 0
         self._flagged = False
         self._turn_conf: tuple[float, list[str]] | None = None  # this turn's speech-to-text confidence, unsure words
-        self._unclear_turns: set[str] = set()  # caller turns speech-to-text wasn't sure about: never used as facts
+        self._unclear_turns: set[int] = set()  # positions of caller turns speech-to-text wasn't sure about
         self._unclear_streak = 0
         self._handed = False  # a request has reached the team on this call
+        self._note_ids: set[str] = set()
         self._waiting: str | None = None  # a handoff refused until a detail is asked or read back: not sent yet
         self.hang_up = None  # set by the live worker: ends the call. Text evals leave it unset and read `ended`.
         self.ended = False
@@ -176,28 +169,31 @@ class Receptionist(Agent):
         if check.emergency_line:
             self.say_and_hang_up(self.session, check.emergency_line)
             raise StopResponse()  # the model doesn't answer this turn
+        turn_ctx.items[:] = [i for i in turn_ctx.items if i.id not in self._note_ids]  # last turn's notes are stale
         for note in check.notes:
             turn_ctx.add_message(role="system", content=note)  # this reply...
         await self.keep_notes(check.notes)  # ...and every later one (LiveKit drops turn_ctx edits after the reply)
 
     async def keep_notes(self, notes: list[str]) -> None:
-        if notes:
+        """Keeps this turn's notes in the context for later replies, replacing the previous turn's notes: a
+        reminder that is no longer true (NOT DONE YET after the handoff went through) must not stay behind."""
+        if notes or self._note_ids:
             ctx = self.chat_ctx.copy()
-            for note in notes:
-                ctx.add_message(role="system", content=note)
+            ctx.items[:] = [i for i in ctx.items if i.id not in self._note_ids]
+            self._note_ids = {ctx.add_message(role="system", content=note).id for note in notes}
             await self.update_chat_ctx(ctx)
-            if self.clinic:
-                for note in notes:
-                    kind = (
-                        "unclear"
-                        if note.startswith("UNCLEAR")
-                        else "not_done"
-                        if note.startswith("NOT DONE")
-                        else "pushback"
-                        if note.startswith("The caller is pushing")
-                        else "note"
-                    )
-                    await self.clinic.note(kind, text=note)
+        if self.clinic:
+            for note in notes:
+                kind = (
+                    "unclear"
+                    if note.startswith("UNCLEAR")
+                    else "not_done"
+                    if note.startswith("NOT DONE")
+                    else "pushback"
+                    if note.startswith("The caller is pushing")
+                    else "note"
+                )
+                await self.clinic.note(kind, text=note)
 
     def context_size(self) -> dict:
         """Approximate tokens sent to the model on every turn (4 characters a token), by part."""
@@ -229,20 +225,16 @@ class Receptionist(Agent):
             flag = await safety.check(text)
             if flag["emergency"]:
                 self._flagged = True
-                r = await self.clinic.tool(
-                    "red_flag", {"text": text, "flags": flag["flags"], "verdict": flag.get("verdict")}
-                )
-                if r.get("status") not in ("flagged", "already_flagged"):  # one retry; the line is said either way
-                    await self.clinic.tool(
-                        "red_flag", {"text": text, "flags": flag["flags"], "verdict": flag.get("verdict")}
-                    )
+                # The line is said now; the urgent task is filed alongside it, never in front of it.
+                _background(self._file_red_flag(text, flag))
                 out.emergency_line = config.EMERGENCY_LINE + (
                     config.EMERGENCY_LINE_SELF_HARM if "self-harm" in flag["flags"] else ""
                 )
                 return out
+        if self._waiting and DROPPED.search(text.lower()):
+            self._waiting = None  # "never mind": the caller let the request go
         if self._waiting:
-            # The model was told "call handoff after they confirm" and, once, said "I've updated your request" without
-            # calling it (eval Thu 10 Dec). Code reminds it every turn until the handoff goes through.
+            # Remind the model every turn until the refused call goes through.
             out.notes.append(
                 f"NOT DONE YET: {self._waiting} hasn't gone through. If the caller has just confirmed or "
                 "given the detail, call it again now. Until it succeeds, never say it's done, sent, booked "
@@ -260,7 +252,7 @@ class Receptionist(Agent):
         if not unclear:
             self._unclear_streak = 0
             return out
-        self._unclear_turns.add(text)
+        self._unclear_turns.add(len(self._user_turns()))  # this turn isn't in the context yet: it's the next one
         self._unclear_streak += 1
         which = f" (unsure of: {', '.join(unsure_words[:4])})" if unsure_words else ""
         if self._unclear_streak == 1:
@@ -278,6 +270,16 @@ class Receptionist(Agent):
                 "the line was too unclear to understand the request."
             )
         return out
+
+    async def _file_red_flag(self, text: str, flag: dict) -> None:
+        args = {"text": text, "flags": flag["flags"], "verdict": flag.get("verdict")}
+        for _ in range(3):
+            try:
+                if (await self.clinic.tool("red_flag", args)).get("status") in ("flagged", "already_flagged"):
+                    return
+            except Exception:
+                log.exception("red_flag task failed")
+            await asyncio.sleep(1)
 
     def _filler(self, context: RunContext, tool: str):
         """Say a short holding line, unless the agent is already speaking (e.g. the LLM said "let me check")
@@ -300,15 +302,13 @@ class Receptionist(Agent):
         st = result.get("status")
         if tool == "handoff" and st == "queued":
             self._handed = True
-        if tool == "handoff":
+        # While a write or handoff waits on the caller, every turn gets a NOT DONE YET note (the model once said
+        # "I've sent it" after a refusal). Any other result ends it.
+        if tool == "handoff" or tool in WRITES:
+            pending = st in ("missing_details", "read_back_number", "not_confirmed")
             self._waiting = (
-                f"handoff: {args.get('reason') or 'request'}"
-                if st in ("missing_details", "read_back_number")
-                else (None if st in ("queued", "emergency") else self._waiting)
+                (f"handoff: {args.get('reason') or 'request'}" if tool == "handoff" else tool) if pending else None
             )
-        elif tool in WRITES:
-            # A refused write the model then called done ("I've sent your request" after not_confirmed, eval Thu 10 Dec).
-            self._waiting = f"{tool}" if st == "not_confirmed" else (None if st in WRITES[tool] else self._waiting)
         if h is not None and not h.done():
             try:
                 await asyncio.wait_for(h.wait_for_playout(), FILLER_WAIT_S)
@@ -328,7 +328,8 @@ class Receptionist(Agent):
                 user_turns += 1
         for i in reversed(items):
             if i.role == "user" and not reply:
-                reply = i.text_content or ""
+                # Speech-to-text wasn't sure about this turn: it can't be anyone's yes.
+                reply = "" if user_turns - 1 in self._unclear_turns else (i.text_content or "")
             elif i.role == "assistant" and reply:
                 readback = i.text_content or ""
                 break
@@ -362,15 +363,14 @@ class Receptionist(Agent):
     def _caller_said(self) -> dict:
         """Everything the caller has said clearly so far, taken by code: the API checks tool arguments against it.
         Turns speech-to-text wasn't sure about are left out, so a misheard word can never pass as something said."""
-        return {
-            "caller_said": [
-                t
-                for i in self.chat_ctx.items
-                if getattr(i, "type", "") == "message"
-                and i.role == "user"
-                and (t := i.text_content or "") not in self._unclear_turns
-            ]
-        }
+        return {"caller_said": [t for n, t in enumerate(self._user_turns()) if n not in self._unclear_turns]}
+
+    def _user_turns(self) -> list[str]:
+        return [
+            i.text_content or ""
+            for i in self.chat_ctx.items
+            if getattr(i, "type", "") == "message" and i.role == "user"
+        ]
 
     @function_tool()
     async def new_patient(self, context: RunContext, name: str, date_of_birth: str, phone: str) -> str:
@@ -388,7 +388,8 @@ class Receptionist(Agent):
     @function_tool()
     async def check_insurance(self, context: RunContext, carrier: str) -> str:
         """Check whether the clinic takes an insurance company. For a new patient's booking (after they pick a time,
-        before the read-back), or when someone asks "do you take my insurance?". Never for an existing patient's booking.
+        before the read-back), or when someone asks "do you take my insurance?". Never for an existing
+        patient's booking.
 
         Args:
             carrier: What the caller said, in their words, e.g. "Blue Cross", "it's an HMO", "I don't have insurance".
@@ -559,8 +560,7 @@ class Receptionist(Agent):
     async def end_call(self, context: RunContext) -> str:
         """End the call. Only after the caller has said goodbye (or "that's all") and you've said goodbye back in
         the same reply. Never while they're still asking for something."""
-        # Garble is never a goodbye (real-call row #73: a garbled reply to "anything else?" was taken as a no and the
-        # call ended). Code refuses; after three unclear turns in a row the line is unusable and the call may end.
+        # Garble is never a goodbye; after three unclear turns in a row the call may end.
         if 0 < self._unclear_streak < 3:
             return (
                 "Not ended: the caller's last words were unclear, so they may not have said goodbye. Ask once more, "
@@ -597,8 +597,7 @@ def build_llm():
         )
         if not os.environ.get("OPENROUTER_API_KEY"):
             return vertex
-        # Vertex's shared capacity sometimes answers 429 or stalls (seen live, Fri 4 Dec: 8-24 s replies). Same model
-        # through a second provider: if Vertex hasn't started answering in 2.5 s, or errors, the turn moves over.
+        # Vertex sometimes stalls: after 2.5 s without a first token the same model via OpenRouter takes the turn.
         return llm.FallbackAdapter(
             [vertex, _openrouter_llm()], attempt_timeout=10.0, first_token_timeout=2.5, max_retry_per_llm=0
         )
@@ -638,9 +637,11 @@ server.setup_fnc = prewarm
 
 
 PUSHBACK = re.compile(
-    r"too late|today|right now|this (morning|afternoon)|\bnow\b|transfer|put me through|speak to "
+    r"too late|right now|right away|\b(need|want)\b[\w' ]{0,25}\b(today|tonight|this (morning|afternoon))\b"
+    r"|\bby (today|tonight|tomorrow)\b|transfer|put me through|speak to "
     r"(someone|a person|a human)|real person|how long|when will|who('?s| is) going to call|urgent|asap"
 )
+DROPPED = re.compile(r"\b(never ?mind|forget (it|that|about it)|don'?t bother|leave it|skip it|scratch that)\b")
 HOLD = re.compile(
     r"\b(one|a|just a) (sec|second|moment|minute|min)\b|\bhold on\b|\bhang on\b|\bgive me a (sec|second|"
     r"moment|minute)\b|\blet me (check|find|get|grab|look)\b"
@@ -694,10 +695,7 @@ async def entrypoint(ctx: JobContext) -> None:
             last_user_stop["t"] = None
         _background(clinic.transcript(role, text))
 
-    async def _shutdown() -> None:
-        await clinic.end()
-
-    ctx.add_shutdown_callback(_shutdown)
+    ctx.add_shutdown_callback(clinic.end)
 
     async def _hang_up() -> None:
         try:
@@ -705,40 +703,45 @@ async def entrypoint(ctx: JobContext) -> None:
         finally:
             ctx.shutdown(reason="agent ended the call")
 
-    agent = Receptionist(clinic, info["context"])
+    agent = ReceptionistAgent(clinic, info["context"])
     agent.hang_up = lambda: _background(_hang_up())
     _background(clinic.note("context", **agent.context_size()))
 
-    # Silence (a quarter of real calls had no caller speech at all): one "are you still there?", then end the call.
-    # Never the greeting again, never a guessed intent.
-    # A caller who asked for a moment ("one second, let me find my card") is left alone the first time (row #75).
-    away = {"n": 0, "hold": False}
+    # Silence: one "are you still there?", then the call ends. LiveKit reports "away" once per silence, so the
+    # follow-up is our own timer, cancelled when the caller speaks. "One second, let me find my card" waits longer.
+    away: dict = {"hold": False, "task": None}
 
     @session.on("user_input_transcribed")
     def _on_transcript(ev) -> None:
         if getattr(ev, "is_final", False):
             away["hold"] = bool(HOLD.search((ev.transcript or "").lower()))
 
+    async def _check_in(hold: bool) -> None:
+        if hold:
+            await asyncio.sleep(config.HOLD_GRACE_SECONDS)
+        if agent.ended:
+            return
+        await session.say("Are you still there?").wait_for_playout()
+        await asyncio.sleep(config.AWAY_GRACE_SECONDS)
+        if not agent.ended:
+            agent.say_and_hang_up(session, "I'll let you go for now. Please call back any time. Goodbye.")
+
     @session.on("user_state_changed")
     def _on_user_state(ev) -> None:
-        if ev.new_state == "speaking":
-            away["n"] = 0
-        if ev.new_state != "away" or agent.ended:
-            return
-        if away["hold"]:
-            away["hold"] = False  # their pause: say nothing; the next silence gets the check as usual
-            return
-        away["n"] += 1
-        if away["n"] == 1:
-            session.say("Are you still there?")
-        else:
-            agent.say_and_hang_up(session, "I'll let you go for now. Please call back any time. Goodbye.")
+        if away["task"] and ev.new_state == "speaking":
+            away["task"].cancel()
+            away["task"] = None
+        if ev.new_state == "away" and not agent.ended and not away["task"]:
+            away["task"] = asyncio.create_task(_check_in(away["hold"]))
+            away["hold"] = False
 
     await session.start(
         agent=agent,
         room=ctx.room,
         room_options=room_io.RoomOptions(
-            audio_input=room_io.AudioInputOptions(noise_cancellation=noise_cancellation.BVC())
+            # Voice only: typed chat would skip the per-turn checks in on_user_turn_completed.
+            text_input=False,
+            audio_input=room_io.AudioInputOptions(noise_cancellation=noise_cancellation.BVC()),
         ),
     )
     # Soft keyboard typing while the LLM is thinking, so a pause never sounds like a dropped call.
@@ -759,14 +762,10 @@ async def entrypoint(ctx: JobContext) -> None:
 
     async def _time_limit() -> None:
         await asyncio.sleep(config.MAX_CALL_SECONDS)
-        h = session.say("We've reached the time limit for this demo call. Goodbye!", allow_interruptions=False)
-        try:
-            await asyncio.wait_for(h.wait_for_playout(), timeout=10)
-        except Exception:
-            pass
-        ctx.shutdown(reason="time limit")
+        if not agent.ended:
+            agent.say_and_hang_up(session, "We've reached the time limit for this demo call. Goodbye!")
 
-    asyncio.create_task(_time_limit())
+    _background(_time_limit())
 
     @ctx.room.on("participant_disconnected")
     def _caller_left(p: rtc.RemoteParticipant) -> None:

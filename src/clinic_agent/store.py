@@ -21,7 +21,6 @@ CREATE TABLE IF NOT EXISTS calls (
     patient_id TEXT,              -- set only by a successful verification
     patient_first_name TEXT,
     verify_failures INTEGER DEFAULT 0,
-    needs_phone INTEGER DEFAULT 0,
     ended_at REAL
 );
 CREATE TABLE IF NOT EXISTS labels (
@@ -34,7 +33,8 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    at REAL, call_id TEXT, kind TEXT, reason TEXT, summary TEXT, patient_id TEXT, done INTEGER DEFAULT 0
+    at REAL, call_id TEXT, kind TEXT, reason TEXT, summary TEXT, patient_id TEXT, done INTEGER DEFAULT 0,
+    urgent INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS transcript (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, call_id TEXT, role TEXT, text TEXT
@@ -44,7 +44,6 @@ CREATE TABLE IF NOT EXISTS call_state (
     call_id TEXT, key TEXT, value TEXT, PRIMARY KEY (call_id, key)
 );
 """
-MIGRATIONS = ["ALTER TABLE tasks ADD COLUMN urgent INTEGER DEFAULT 0"]
 
 
 class Store:
@@ -54,11 +53,6 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        for m in MIGRATIONS:  # databases created before a column existed
-            try:
-                self.db.execute(m)
-            except sqlite3.OperationalError:
-                pass  # already applied
         self.lock = threading.Lock()
 
     def _x(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
@@ -78,16 +72,12 @@ class Store:
 
     def set_verified(self, call_id: str, patient_id: str, first_name: str) -> None:
         self._x(
-            "UPDATE calls SET patient_id=?, patient_first_name=?, needs_phone=0 WHERE call_id=?",
-            (patient_id, first_name, call_id),
+            "UPDATE calls SET patient_id=?, patient_first_name=? WHERE call_id=?", (patient_id, first_name, call_id)
         )
 
     def add_verify_failure(self, call_id: str) -> int:
         self._x("UPDATE calls SET verify_failures = verify_failures + 1 WHERE call_id=?", (call_id,))
         return self.call(call_id)["verify_failures"]
-
-    def set_needs_phone(self, call_id: str, flag: bool) -> None:
-        self._x("UPDATE calls SET needs_phone=? WHERE call_id=?", (int(flag), call_id))
 
     def set_state(self, call_id: str, key: str, value) -> None:
         self._x("INSERT OR REPLACE INTO call_state VALUES (?, ?, ?)", (call_id, key, json.dumps(value, default=str)))
@@ -131,10 +121,14 @@ class Store:
             is not None
         )
 
-    def mark_yes(self, call_id: str, turn: str, action: str) -> None:
-        self._x(
-            "INSERT OR IGNORE INTO labels VALUES (?, ?, 'yes', ?, ?, ?)",
-            (call_id, f"YES-{turn}", turn, json.dumps({"action": action}), time.time()),
+    def claim_yes(self, call_id: str, turn: str, action: str) -> bool:
+        """Marks this turn's yes as used. False if another write already claimed it (one yes = one write)."""
+        return (
+            self._x(
+                "INSERT OR IGNORE INTO labels VALUES (?, ?, 'yes', ?, ?, ?)",
+                (call_id, f"YES-{turn}", turn, json.dumps({"action": action}), time.time()),
+            ).rowcount
+            == 1
         )
 
     # ---- audit, tasks, transcript ----------------------------------------------------------------
@@ -193,7 +187,3 @@ class Store:
 
     def transcript(self, call_id: str) -> list[dict]:
         return [dict(r) for r in self._x("SELECT * FROM transcript WHERE call_id=? ORDER BY id", (call_id,)).fetchall()]
-
-    def latest_call(self) -> str | None:
-        r = self._x("SELECT call_id FROM calls ORDER BY started_at DESC LIMIT 1").fetchone()
-        return r[0] if r else None

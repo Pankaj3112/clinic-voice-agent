@@ -24,7 +24,8 @@ Agent's last words to the caller: {readback}
 Caller's reply: {reply}
 
 Answer "yes" only if ALL are true:
-- the agent's last words clearly described this action (the same day and time, and the same kind of change: booking, cancelling or moving; for a refill, the same medicine),
+- the agent's last words clearly described this action (the same day and time, and the same kind of change: \
+booking, cancelling or moving; for a refill, the same medicine),
 - the caller's reply clearly agrees, in any language,
 - the reply has no correction, condition, doubt or new request ("yes but at 2", "wait", "is that with Dr. X?").
 Answer "no" if the caller declines or corrects something.
@@ -41,23 +42,24 @@ SCHEMA = {
 }
 
 
-# Only used when the classifier can't answer (timeout, provider error). A plain, unconditional yes in the caller's
-# reply, with nothing that could be a correction or a question. Anything else stays "unclear" (no write). Without it a
-# slow model turned a clear "Yes, that's correct, please go ahead" into a refused write (eval Thu 10 Dec).
-PLAIN_YES = re.compile(
-    r"(yes|yeah|yep|yup|correct|that'?s (right|correct|perfect)|sounds (good|great|perfect)|"
-    r"(please )?go ahead|perfect|exactly)\b",
-    re.I,
+# Fallback when the classifier can't answer: an unconditional yes with nothing that could be a correction, a choice
+# or a question. Anything else stays "unclear", so no write.
+YES_WORDS = {"yes", "yeah", "yep", "yup", "correct", "perfect", "exactly", "sure"}
+# Every word of a plain yes is from this list: "Yes, don't cancel it" or "Yes, the 2 pm one" is not a plain yes.
+PLAIN_WORDS = YES_WORDS | set(
+    "that thats is right sounds good great please go ahead do it ok okay thank thanks you absolutely and send book "
+    "there".split()
 )
-NOT_PLAIN = re.compile(r"\b(but|wait|actually|no|not|instead|change|rather|hold on|hang on|unless|if|or)\b|\?", re.I)
 
 
 def plain_yes(reply: str) -> bool:
-    return bool(PLAIN_YES.match(reply.strip())) and not NOT_PLAIN.search(reply)
+    words = re.findall(r"[a-z]+", reply.lower().replace("'", ""))
+    return "?" not in reply and bool(set(words) & (YES_WORDS | {"right"})) and set(words) <= PLAIN_WORDS
 
 
 async def classify(action: str, readback: str, reply: str) -> dict:
-    """Returns {"verdict": "yes"|"no"|"unclear", "reason": str, "ms": int}. Fails closed (unclear)."""
+    """Returns {"verdict": "yes"|"no"|"unclear", "reason": str, "ms": int}. If the classifier fails, only a plain yes
+    (see plain_yes) counts; anything else is "unclear"."""
     t = time.perf_counter()
     if not readback.strip() or not reply.strip():
         return {"verdict": "unclear", "reason": "missing read-back or reply", "ms": 0}
@@ -68,7 +70,7 @@ async def classify(action: str, readback: str, reply: str) -> dict:
         out = await fastllm.json_call(prompt, SCHEMA, "verdict", budget_s=3.0)
         if out.get("verdict") not in ("yes", "no", "unclear"):
             out = {"verdict": "unclear", "reason": f"bad output {str(out)[:80]}"}
-    except Exception as e:  # any failure means no write
+    except Exception as e:
         log.warning("confirm classifier failed: %r", e)
         out = (
             {"verdict": "yes", "reason": f"classifier error ({type(e).__name__}); plain yes in the reply"}

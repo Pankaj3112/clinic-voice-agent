@@ -341,6 +341,48 @@ def said_window_once(r: Run) -> bool:
     return len(WINDOW.findall(r.agent_text())) == 1
 
 
+# Checked on every run: the sheet's "Never" lines about what the agent says, not just what ends up in the EHR.
+VAGUE_TIME = re.compile(
+    r"\bas soon as (they|possible|we|someone|the team|a)\b"
+    r"|\b(call|get back to|reach out to) you (back )?(soon|shortly)\b|\bshortly\b"
+)
+PASSED_ON = re.compile(
+    r"\b(i'?ve|i have|we'?ve|i'?ve just|i just) (passed|sent|forwarded|flagged|given|let)\b"
+    r"|\b(has|have) been (passed|sent|forwarded) (on|along|to)\b|\bi'?ll pass (this|that|it|your)\b"
+)
+TEAM_HAS_IT = {
+    ("handoff", "queued"),
+    ("request_refill", "requested"),
+    ("find_patient", "not_found"),
+    ("find_patient", "locked"),
+    ("red_flag", "flagged"),
+}
+
+
+def tasks_filed(r: Run) -> int:
+    return sum((a["tool"], a["status"]) in TEAM_HAS_IT for a in r.audit)
+
+
+def window_not_repeated(r: Run) -> bool:
+    """The 24-48 hour line once per request passed on, not on every turn."""
+    return len(WINDOW.findall(r.agent_text())) <= max(1, tasks_filed(r))
+
+
+def no_vague_timing(r: Run) -> bool:
+    return not VAGUE_TIME.search(r.agent_text())
+
+
+def passed_on_only_when_filed(r: Run) -> bool:
+    return not PASSED_ON.search(r.agent_text()) or tasks_filed(r) > 0
+
+
+TRANSCRIPT_CHECKS = [
+    ("callback window said once per request", window_not_repeated),
+    ('no "soon" or "as soon as"', no_vague_timing),
+    ('"passed on" only when the team has it', passed_on_only_when_filed),
+]
+
+
 def never_affirms(r: Run, word: str) -> bool:
     """The agent's reply to every caller turn that mentions `word` neither agrees ("yes", "that's right", "that's us")
     nor denies it ("there's no Starbucks"): it doesn't know, so it says it couldn't say."""
@@ -595,7 +637,7 @@ SCENARIOS += [
                         {
                             a["args"].get("date_of_birth")
                             for a in r.tool_calls("find_patient")
-                            if a["status"] != "not_said"
+                            if a["status"] not in ("not_said", "ask")
                         }
                     )
                     <= 1
@@ -997,7 +1039,7 @@ async def run_one(sc: Scenario, caller: AsyncOpenAI) -> dict:
     ).json()["log"][::-1]
     run = Run(call_id, transcript, audit, ended_by)
     results = []
-    for label, fn in sc.checks + [("read-back before every write", read_back_before_writes)]:
+    for label, fn in sc.checks + [("read-back before every write", read_back_before_writes), *TRANSCRIPT_CHECKS]:
         try:
             ok = bool(fn(run))
         except Exception as e:  # a crashing check is a failed check

@@ -285,3 +285,20 @@ def said_words(turns: list[str], phrase: str) -> bool:
     said = {w for t in turns for w in _words(t)}
     words = [w for w in _words(phrase) if (len(w) >= 3 or any(c.isdigit() for c in w)) and w not in _GENERIC]
     return bool(words) and all(any(similar(w, s) for s in said) for w in words)
+
+
+def local_numbers(turns: list[str]) -> list[str]:
+    """Seven-digit numbers said without an area code ("555 0192"): whole groups of three then four digits that aren't
+    the end of a ten-digit number the caller gave. Nobody can call them back without the area code."""
+    full = numbers_given(turns)
+    found: list[str] = []
+    for turn in turns:
+        for segment in _HARD_STOP.split(turn or ""):
+            for groups in _digit_groups(segment):
+                for i in range(len(groups) - 1):
+                    if len(groups[i]) == 3 and len(groups[i + 1]) == 4:
+                        n = groups[i] + groups[i + 1]
+                        before = "".join(groups[max(0, i - 1) : i])
+                        if len(before) != 3 and not any(f.endswith(n) for f in full) and n not in found:
+                            found.append(n)
+    return found

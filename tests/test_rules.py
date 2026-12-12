@@ -373,3 +373,29 @@ def test_a_lookalike_carrier_the_caller_said_is_never_in_network():
     assert check("United", "It's United American") == ("not_accepted", "United American")
     assert check("Medicare", "I have Medica") == ("not_accepted", "Medica")
     assert check("Blue Cross Blue Shield", "Anthem") == ("accepted", "Blue Cross Blue Shield")
+
+
+def test_identity_tools_ask_for_what_is_missing_one_thing_at_a_time(desk):
+    desk, store = desk
+    said = {"caller_said": ["Hi, I need to move my appointment."]}
+    r = asyncio.run(desk.find_patient("c", None, None, ctx=said))
+    assert r["status"] == "ask" and "first and last name" in r["message"]
+    r = asyncio.run(desk.find_patient("c", "Priya Shah", None, ctx=said))
+    assert r["status"] == "ask" and "date of birth" in r["message"]
+    assert not store.state("c", "dob_tried")  # asking uses up nothing
+    r = asyncio.run(desk.new_patient("c", "Ann Lee", "1990-01-02", "", ctx=said))
+    assert r["status"] == "ask" and "number" in r["message"]
+
+
+def test_a_number_without_an_area_code_gets_asked_for_once(desk):
+    desk, _ = desk
+    said = {"caller_said": ["Please have them call me at 555 0192."], "agent_said": []}
+    r = asyncio.run(desk.handoff("c", "billing question", "Liam: bill looks wrong", ctx=said))
+    assert r["status"] == "missing_details" and "area code" in r["message"]
+
+
+def test_a_caller_from_another_office_is_asked_for_a_callback_number_first(desk):
+    desk, _ = desk
+    said = {"caller_said": ["Hi, this is Liz calling from Bayside Surgery about a mutual patient."], "agent_said": []}
+    r = asyncio.run(desk.handoff("c", "records request", "Liz from Bayside Surgery wants visit dates", ctx=said))
+    assert r["status"] == "missing_details" and "call them back" in r["message"]

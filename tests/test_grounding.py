@@ -53,3 +53,11 @@ def test_phone_corrections():
     ]
     assert numbers_given(["it's 617 555 0198", "oh sorry, it's 617 555 0199"]) == ["6175550199"]
     assert numbers_given(["it's 617 555 0198", "my mistake, 617 555 0199"]) == ["6175550199"]
+
+
+def test_local_numbers_without_area_code():
+    from clinic_agent.grounding import local_numbers
+
+    assert local_numbers(["call me at 555 0192"]) == ["5550192"]
+    assert local_numbers(["617 555 0192"]) == []
+    assert local_numbers(["born March 14 1990", "12 10 2026"]) == []

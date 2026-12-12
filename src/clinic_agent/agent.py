@@ -141,6 +141,7 @@ class ReceptionistAgent(Agent):
         self._unclear_turns: set[int] = set()  # positions of caller turns speech-to-text wasn't sure about
         self._unclear_streak = 0
         self._handed = False  # a request has reached the team on this call
+        self._lookup_closed = False  # verification failed for good; the caller has been told once
         self._note_ids: set[str] = set()
         self._waiting: str | None = None  # a handoff refused until a detail is asked or read back: not sent yet
         self.hang_up = None  # set by the live worker: ends the call. Text evals leave it unset and read `ended`.
@@ -240,6 +241,15 @@ class ReceptionistAgent(Agent):
                 "given the detail, call it again now. Until it succeeds, never say it's done, sent, booked "
                 "or passed on."
             )
+        if self._lookup_closed:
+            # v10: after "I'm not finding it" the model said the same line, word for word, to every new birthday.
+            out.notes.append(
+                "LOOKUP CLOSED: the caller has heard that you couldn't find it and that the team will call back. "
+                "Don't say either again. If they offer another date of birth or ask you to look up their name, say "
+                "in one sentence that you can't check other details on this call and the team will sort it out "
+                "when they call. Then ask for the best number if you don't have it yet, otherwise ask if there's "
+                "anything else."
+            )
         if self._handed and PUSHBACK.search(text.lower()):
             # Row #46: pushed on timing, the model improvised "they'll be in touch as soon as they can" (1 in 3, v9b).
             out.notes.append(
@@ -302,6 +312,8 @@ class ReceptionistAgent(Agent):
         st = result.get("status")
         if tool == "handoff" and st == "queued":
             self._handed = True
+        if tool in ("find_patient", "new_patient") and result.get("final"):
+            self._handed = self._lookup_closed = True  # verification is over and code filed the team's task
         # While a write or handoff waits on the caller, every turn gets a NOT DONE YET note (the model once said
         # "I've sent it" after a refusal). Any other result ends it.
         if tool == "handoff" or tool in WRITES:
@@ -336,14 +348,17 @@ class ReceptionistAgent(Agent):
         return {"readback": readback, "reply": reply, "turn": str(user_turns)}
 
     @function_tool()
-    async def find_patient(self, context: RunContext, name: str, date_of_birth: str, phone: str | None = None) -> str:
+    async def find_patient(
+        self, context: RunContext, name: str | None = None, date_of_birth: str | None = None, phone: str | None = None
+    ) -> str:
         """Verify the caller. Returns their first name and upcoming appointments (labels A1, A2...). Only when they
         want something about their own record (an appointment, a refill, results, records). Never for a clinic question
-        (hours, address, parking), even if they offer their date of birth.
+        (hours, address, parking), even if they offer their date of birth. Pass only what the caller has said; leave
+        the rest empty and the result says what to ask next.
 
         Args:
-            name: The caller's full name as they said or spelled it.
-            date_of_birth: YYYY-MM-DD.
+            name: The caller's full name as they said or spelled it, if they have said it.
+            date_of_birth: YYYY-MM-DD, only once the caller has said it.
             phone: Only if asked for because two patients matched.
         """
         return await self._run(
@@ -373,13 +388,16 @@ class ReceptionistAgent(Agent):
         ]
 
     @function_tool()
-    async def new_patient(self, context: RunContext, name: str, date_of_birth: str, phone: str) -> str:
-        """Note a caller who has never been a patient here. Nothing is saved until a booking is confirmed.
+    async def new_patient(
+        self, context: RunContext, name: str | None = None, date_of_birth: str | None = None, phone: str | None = None
+    ) -> str:
+        """Note a caller who has never been a patient here. Nothing is saved until a booking is confirmed. Pass only
+        what the caller has said; leave the rest empty and the result says what to ask next.
 
         Args:
-            name: Their first and last name as they said or spelled it.
-            date_of_birth: YYYY-MM-DD.
-            phone: The best number to reach them, as they said it.
+            name: Their first and last name as they said or spelled it, if they have said it.
+            date_of_birth: YYYY-MM-DD, only once the caller has said it.
+            phone: The best number to reach them, only once they have said it.
         """
         return await self._run(
             context, "new_patient", {"name": name, "date_of_birth": date_of_birth, "phone": phone}, self._caller_said()

@@ -220,6 +220,25 @@ THIRD_PARTY_RESULT = {
 }
 
 
+_ASK = {
+    "name": "their first and last name",
+    "date_of_birth": "their date of birth",
+    "phone": "the best number to reach them",
+}
+
+
+def _ask_next(**given: str | None) -> dict | None:
+    """The first detail the caller hasn't given yet, as one question. Asking costs no verification attempt."""
+    for field, value in given.items():
+        if not (value or "").strip():
+            return {
+                "status": "ask",
+                "message": f"Nothing was looked up yet. Ask for {_ASK[field]} (just that, one question), then call "
+                "this again with what they say.",
+            }
+    return None
+
+
 class ClinicService:
     def __init__(self, ehr: EHRAdapter, store: Store) -> None:
         self.ehr = ehr
@@ -237,7 +256,7 @@ class ClinicService:
         c = self.store.call(call_id)
         return c["verify_failures"] >= config.MAX_VERIFY_ATTEMPTS or bool(self.store.state(call_id, "verify_locked"))
 
-    def _not_verified(self, call_id: str, name: str, ctx: dict | None) -> dict:
+    def _not_verified(self, call_id: str, name: str | None, ctx: dict | None) -> dict:
         """Verification failed for good: code files the team's task itself, in the caller's words (left to the model,
         the caller sometimes hung up first). A callback number given later is added with handoff(update)."""
         if not self.store.state(call_id, "unverified_task"):
@@ -246,13 +265,15 @@ class ClinicService:
                 call_id,
                 "callback",
                 "couldn't verify caller",
-                f'{name} (not verified: name and date of birth didn\'t match a record). Caller said: "{said[:400]}"',
+                f"{name or 'Caller (no name given)'} (not verified: name and date of birth didn't match a record). "
+                f'Caller said: "{said[:400]}"',
                 None,
             )
             self.store.set_state(call_id, "unverified_task", tid)
             line = self._window_line(call_id, urgent=False)
             return {
                 "status": "not_found",
+                "final": True,
                 "message": f"No match. {NOT_VERIFIED_RULES} The team has a task already. Say "
                 f'this, in these words: "I\'m not finding it with those details. {line}" Then ask for the best '
                 "number to reach them, read it back, and once they confirm call handoff with update=true and "
@@ -260,6 +281,7 @@ class ClinicService:
             }
         return {
             "status": "locked",
+            "final": True,
             "message": f"{NOT_VERIFIED_RULES} The team already has a task for this caller; "
             "anything new (a callback number, what they need) goes in with handoff update=true.",
         }
@@ -405,14 +427,19 @@ class ClinicService:
         return bool(self.store.state(call_id, "third_party"))
 
     async def find_patient(
-        self, call_id: str, name: str, date_of_birth: str, phone: str | None = None, ctx: dict | None = None
+        self,
+        call_id: str,
+        name: str | None,
+        date_of_birth: str | None,
+        phone: str | None = None,
+        ctx: dict | None = None,
     ) -> dict:
         # Parallel tool calls must not verify two different people on one call.
         async with self._verify_locks.setdefault(call_id, asyncio.Lock()):
             return await self._find_patient(call_id, name, date_of_birth, phone, ctx)
 
     async def _find_patient(
-        self, call_id: str, name: str, date_of_birth: str, phone: str | None, ctx: dict | None
+        self, call_id: str, name: str | None, date_of_birth: str | None, phone: str | None, ctx: dict | None
     ) -> dict:
         if v := self._verified(call_id):
             p = await self.ehr.patient(v[0])
@@ -442,6 +469,8 @@ class ClinicService:
                 "their own record, so don't ask for their name or date of birth. Answer what they asked, then ask "
                 "if there's anything else.",
             }
+        if missing := _ask_next(name=name, date_of_birth=date_of_birth):
+            return missing
         try:
             dob = date.fromisoformat(date_of_birth)
         except ValueError:
@@ -519,7 +548,12 @@ class ClinicService:
         return {"status": "ok", "upcoming_appointments": await self._appointment_list(call_id, v[0])}
 
     async def new_patient(
-        self, call_id: str, name: str, date_of_birth: str, phone: str, ctx: dict | None = None
+        self,
+        call_id: str,
+        name: str | None,
+        date_of_birth: str | None,
+        phone: str | None,
+        ctx: dict | None = None,
     ) -> dict:
         """Note a new patient's details for this call. Nothing is written to the EHR until a booking is confirmed."""
         if self._verified(call_id):
@@ -530,6 +564,8 @@ class ClinicService:
             return BLOCKED_SAFETY
         if self._third_party(call_id, ctx):
             return THIRD_PARTY_RESULT
+        if missing := _ask_next(name=name, date_of_birth=date_of_birth, phone=phone):
+            return missing
         parts = name.split()
         if len(parts) < 2:
             return {"status": "bad_input", "message": "Ask for their first and last name."}
@@ -1236,6 +1272,14 @@ class ClinicService:
             and re.search(r"arriv|receiv|sent|wrong", about)
         ) and not re.search(r"pharmac|cvs|walgreens|rite aid", about):
             need = ("pharmacy", "which pharmacy it should go to (name and street)")
+        elif (
+            not v
+            and self._third_party(call_id, ctx)
+            and not grounding.numbers_given(turns)
+            and not grounding.phone_numbers(summary + " " + (callback_number or ""))
+        ):
+            # v11: the model filed an office's request at once; the number came after and never reached the task.
+            need = ("callback", "for the best number for the team to call them back on")
         # Not when the line was unclear twice running: the team asks on the callback.
         if need and (ctx or {}).get("unclear_streak", 0) < 2 and not self.store.state(call_id, f"asked_{need[0]}"):
             self.store.set_state(call_id, f"asked_{need[0]}", True)
@@ -1248,6 +1292,14 @@ class ClinicService:
         # edited after the call.
         text = re.sub(r"\D", "", summary + " " + (callback_number or ""))
         given = grounding.numbers_given(turns)
+        local = [n for n in grounding.local_numbers(turns) if n not in text]
+        if local and not self.store.state(call_id, "asked_area_code"):
+            self.store.set_state(call_id, "asked_area_code", True)
+            return {
+                "status": "missing_details",
+                "message": f"Nothing was sent. The caller gave {local[0][:3]} {local[0][3:]} without an area code: "
+                "ask for the area code, read the whole number back, then call handoff with it.",
+            }
         missing = [n for n in given if n[-7:] not in text]
         if missing:
             spaced = f"{missing[0][:3]} {missing[0][3:6]} {missing[0][6:]}"
@@ -1378,7 +1430,7 @@ class ClinicService:
         doctor = (await self.ehr.practitioners()).get((await self.ehr.patient(v[0])).gp_id or "", "their doctor")
         summary = f"Refill request for {v[1]}: {medication}. Pharmacy: {pharmacy_text}. Doctor: {doctor}."
         if out_of_medicine:
-            summary += " The patient has run out."
+            summary += " The patient has run out or is about to."
         tid = self.store.add_task(call_id, "refill", f"refill: {medication}", summary, v[0], urgent=out_of_medicine)
         # Same callback window as every other request, said once.
         self.store.set_state(call_id, "window_told", True)
@@ -1389,7 +1441,7 @@ class ClinicService:
             "pharmacy": pharmacy or "not given",
             "message": f"Say this, in these words: \"I've passed your refill request for {medication} to {doctor}'s "
             "team"
-            + (", marked urgent since you've run out" if out_of_medicine else "")
+            + (", marked urgent since you're running low" if out_of_medicine else "")
             + f", and {self._when()}."
             + ('"' if pharmacy else " They'll confirm the pharmacy with you then.\"")
             + " Never say it has been sent, approved or filled.",

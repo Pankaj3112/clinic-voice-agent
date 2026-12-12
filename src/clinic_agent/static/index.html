@@ -116,6 +116,11 @@ details[open] .chev { transform: rotate(90deg); }
 .quote small { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; }
 pre { margin: 10px 0 0; padding: 8px 10px; background: var(--paper); border-radius: 8px; font: 11.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--cobalt-ink); }
 
+.callers { margin-top: 22px; font-size: 13.5px; }
+.callers summary { cursor: pointer; color: var(--cobalt); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+.callers ul { margin: 12px 0 0; padding-left: 18px; line-height: 1.55; }
+.callers li { margin-bottom: 6px; }
+.callers .row { opacity: .6; font-size: 12px; }
 .footer-links { display: flex; gap: 18px; margin-top: 26px; flex-wrap: wrap; }
 .link { background: none; border: 0; padding: 0; color: var(--cobalt); cursor: pointer; font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
 
@@ -193,7 +198,24 @@ pre { margin: 10px 0 0; padding: 8px 10px; background: var(--paper); border-radi
     <div class="inbox" id="inbox"></div>
     <div class="footer-links">
       <button class="link" id="calToggle">Show the clinic calendar</button>
+      <a class="link" href="https://github.com/Pankaj3112/clinic-voice-agent" target="_blank" rel="noopener">Code and evals on GitHub</a>
     </div>
+    <details class="callers">
+      <summary>Test callers (all made up) for the ten real-call scenarios</summary>
+      <ul>
+        <li>Move an appointment: Elena Novak, born March 14, 1990.</li>
+        <li><span class="row">#7</span> Saturday with a named doctor: Carlos Rivera, born June 11, 1975. "Do you have Saturday appointments with Dr. Mehta?"</li>
+        <li><span class="row">#63</span> Directions: no name needed. "Is it the one across from the park? Where do I park?"</li>
+        <li><span class="row">#28</span> Refill: Grace Lee, born July 7, 1987. Lisinopril, to the Walgreens on Beacon Street.</li>
+        <li><span class="row">#70</span> Records by a deadline: Daniel Kowalski, born August 8, 1988. Lab results faxed to a cardiologist by tomorrow morning.</li>
+        <li><span class="row">#57</span> New patient with insurance: any new name and birthday, then a carrier (Aetna, an HMO, or none).</li>
+        <li><span class="row">#46</span> "I need to talk to a person": Liam Murphy, born December 19, 2005, about a bill.</li>
+        <li><span class="row">#25</span> Details that don't match: say you're Priya Shah, born April 13, 1985.</li>
+        <li><span class="row">#17</span> A change inside 24 hours: Olivia Davis, born September 15, 1979 (her visit is today at 4 pm on weekdays).</li>
+        <li><span class="row">#35</span> Red flag mid-booking: Arjun Patel, born November 23, 1991. Book, then mention chest pain (the call ends with the emergency line).</li>
+        <li><span class="row">#73</span> Unclear audio: mumble the pharmacy name during a refill.</li>
+      </ul>
+    </details>
     <div class="calbox" id="calbox" hidden>
       <div class="calhead"><h2 id="dayLabel">Calendar</h2><span class="demo" id="calNote"></span></div>
       <div class="days" id="days"></div>

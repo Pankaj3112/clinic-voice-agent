@@ -305,11 +305,16 @@ class ReceptionistAgent(Agent):
             log.debug("filler failed", exc_info=True)
         return None
 
-    async def _run(self, context: RunContext, tool: str, args: dict, ctx: dict | None = None) -> str:
+    async def _run(self, context: RunContext, tool: str, args: dict, ctx: dict | None = None) -> str | llm.ToolResult:
         """Holding line + tool call in parallel; the result waits for the holding line to finish (bounded)."""
-        h = self._filler(context, tool)
+        # An identity call with details still missing only gets back the next question: no holding line for that.
+        h = None if tool in IDENTITY and not all(args.get(k) for k in IDENTITY[tool]) else self._filler(context, tool)
         result = await self.clinic.tool(tool, args, ctx)
         st = result.get("status")
+        if st == "ask" and result.get("say"):
+            # Code says the next question itself: no second model call just to read it out (saves ~1-3 s a turn).
+            context.session.say(result["say"])
+            return llm.ToolResult(_out(result), reply_required=False)
         if tool == "handoff" and st == "queued":
             self._handed = True
         if tool in ("find_patient", "new_patient") and result.get("final"):
@@ -634,6 +639,8 @@ INTERRUPTION = {
     "resume_false_interruption": True,
     "false_interruption_timeout": 1.0,
 }
+
+IDENTITY = {"find_patient": ("name", "date_of_birth"), "new_patient": ("name", "date_of_birth", "phone")}
 
 server = AgentServer(num_idle_processes=1)
 

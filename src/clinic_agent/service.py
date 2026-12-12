@@ -220,10 +220,10 @@ THIRD_PARTY_RESULT = {
 }
 
 
-_ASK = {
-    "name": "their first and last name",
-    "date_of_birth": "their date of birth",
-    "phone": "the best number to reach them",
+_ASK = {  # what's missing: (for the model's note, the question code says)
+    "name": ("their first and last name", "Could I have your first and last name, please?"),
+    "date_of_birth": ("their date of birth", "Thanks, and what's your date of birth?"),
+    "phone": ("the best number to reach them", "And what's the best number to reach you?"),
 }
 
 
@@ -233,8 +233,9 @@ def _ask_next(**given: str | None) -> dict | None:
         if not (value or "").strip():
             return {
                 "status": "ask",
-                "message": f"Nothing was looked up yet. Ask for {_ASK[field]} (just that, one question), then call "
-                "this again with what they say.",
+                "say": _ASK[field][1],
+                "message": f"Nothing was looked up yet; the caller has been asked for {_ASK[field][0]}. Call this "
+                "again with what they say.",
             }
     return None
 

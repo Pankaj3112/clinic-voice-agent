@@ -308,13 +308,13 @@ dialog::backdrop { background:#112a4670 }
   <div class="layout">
     <section class="card">
       <div id="guide">
-        <h2>Test callers</h2>
-        <p class="sub">Pick a fictional caller and read their line aloud.</p>
+        <h2>Try a scenario</h2>
+        <p class="sub">Nora only knows the clinic&rsquo;s made-up patients. Pick one, start the call and say their line.</p>
       </div>
       <div id="callers"></div>
       <button id="more" aria-expanded="false" aria-controls="callers"></button>
       <div id="conversation" hidden>
-        <div class="row"><h2>Transcript</h2><button id="choose" class="secondary" aria-controls="callers" hidden>Test callers</button></div>
+        <div class="row"><h2>Transcript</h2><button id="choose" class="secondary" aria-controls="callers" hidden>Scenarios</button></div>
         <div id="transcript" role="log" tabindex="0" aria-label="Call transcript"></div>
         <p id="waiting" class="sub">Waiting for the first words…</p>
       </div>
@@ -388,7 +388,7 @@ let selected = 0, expanded = false;
 function showCallers() {
   cards.forEach((el,i) => el.hidden = document.body.classList.contains('inCall') ? i !== selected : !expanded && i >= 4);
   $('more').setAttribute('aria-expanded', expanded);
-  $('more').innerHTML = (expanded ? 'Show fewer callers' : `Show all ${cards.length} callers`) + icon('down');
+  $('more').innerHTML = (expanded ? 'Show fewer' : `Show all ${cards.length} scenarios`) + icon('down');
 }
 cards.forEach((el,i) => el.ontoggle = () => {
   if (!el.open) return;
@@ -720,7 +720,7 @@ function displayCall(live) {
   $('start').hidden = live;
   $('end').hidden = $('mute').hidden = !live;
   $('choose').hidden = live;
-  $('choose').textContent = 'Test callers';
+  $('choose').textContent = 'Scenarios';
   $('choose').setAttribute('aria-expanded','false');
   $('guide').hidden = $('more').hidden = true;
   $('conversation').hidden = false;
@@ -740,7 +740,7 @@ $('choose').onclick = () => {
   const show = $('guide').hidden;
   $('guide').hidden = !show;
   $('choose').setAttribute('aria-expanded',show);
-  $('choose').textContent = show ? 'Hide callers' : 'Test callers';
+  $('choose').textContent = show ? 'Hide scenarios' : 'Scenarios';
   if (show) {
     cards.forEach(el => el.hidden = false);
     $('guide').scrollIntoView({block:'center'});

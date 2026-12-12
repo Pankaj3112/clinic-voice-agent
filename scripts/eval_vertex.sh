@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
-# One eval pass on Vertex : restart the API with the given flags, run all scenarios.
-# The clinic clock is pinned to next Monday 9 am (both the API and the harness), so results don't depend on the day.
-# Usage: LABEL=v5 scripts/eval_vertex.sh        (RUNS=1, SCEN="-s refill -s records_fax_deadline" to narrow it)
-set -u
+# One eval pass on Vertex AI: restart the Clinic API, then run the simulated-caller scenarios.
+# The clinic clock is pinned to next Monday 9 am (API and harness), so results don't depend on the day.
+# Usage: LABEL=dev scripts/eval_vertex.sh          RUNS=1 SCEN="-s refill -s records_fax_deadline" to narrow it
+# Needs GCP_PROJECT and application default credentials (gcloud auth application-default login).
+set -euo pipefail
 cd "$(dirname "$0")/.."
-export LLM_BACKEND=vertex GCP_PROJECT=your-gcp-project GCP_LOCATION=global
-# The prompt as deployed (compose.vm.yaml sets VOICE_FILLERS=1): "don't announce lookups"
-export VOICE_FILLERS=1
-# Vertex only: an empty key turns off the OpenRouter fallback (agent, classifiers, caller), so every result is from one
-# model and no OpenRouter credit is used. Live calls keep the fallback (a stalled turn there is dead air).
-export OPENROUTER_API_KEY=
-export FASTLLM_BUDGET_SCALE=3  # see config.py
+mkdir -p logs
+: "${LABEL:?set LABEL}" "${GCP_PROJECT:?set GCP_PROJECT}"
+export LLM_BACKEND=vertex GCP_LOCATION=${GCP_LOCATION:-global}
+export VOICE_FILLERS=1           # the deployed prompt
+export OPENROUTER_API_KEY=       # one provider only: every result is from the same model
+export FASTLLM_BUDGET_SCALE=3    # see config.py
 export CLINIC_NOW=${CLINIC_NOW:-$(date -d "next monday" +%Y-%m-%dT09:00)}
-for p in $(pgrep -f "uvicorn clinic_agent.api:app"); do [ "$(cat /proc/$p/comm)" != bash ] && kill "$p"; done
+pkill -f "uvicorn clinic_agent.api:app --port 8791" || true
 sleep 2
 nohup uv run uvicorn clinic_agent.api:app --port 8791 > "logs/api-$LABEL.log" 2>&1 &
+API=$!
+trap 'kill $API' EXIT
 sleep 6
-EVAL_LABEL=$LABEL uv run python evals/sim.py -n "${RUNS:-3}" --quiet ${SCEN:-} > "logs/eval-$LABEL.log" 2>&1
+EVAL_LABEL=$LABEL uv run python evals/sim.py -n "${RUNS:-3}" --quiet ${SCEN:-} > "logs/eval-$LABEL.log" 2>&1 || true
 tail -2 "logs/eval-$LABEL.log"

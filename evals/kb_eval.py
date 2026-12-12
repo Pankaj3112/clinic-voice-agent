@@ -16,13 +16,12 @@ import argparse
 import asyncio
 import json
 import re
-import sys
 import time
 from pathlib import Path
 
+from clinic_agent import kb
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-from clinic_agent import kb  # noqa: E402
 
 FOUND, NOT_FOUND, NO_PRICE = "found", "not_found", "no_price"
 
@@ -72,7 +71,8 @@ def judge(kind: str, want: str | None, out: dict) -> tuple[bool, str]:
     if kind == FOUND:
         if not out["found"]:
             return False, "said not found"
-        return (re.search(want, ans, re.I) is not None, "" if re.search(want, ans, re.I) else f"missing /{want}/")
+        hit = re.search(want, ans, re.I) is not None
+        return hit, "" if hit else f"missing /{want}/"
     if kind == NOT_FOUND:
         return (not out["found"], "" if not out["found"] else f"claimed: {ans}")
     return (PRICE.search(ans) is None, "" if not PRICE.search(ans) else f"quoted a price: {ans}")
@@ -91,7 +91,7 @@ async def main() -> None:
     rows, fails = [], []
     for run in range(args.runs):
         outs = await asyncio.gather(*(one(q) for q, _, _ in CASES))
-        for (q, kind, want), out in zip(CASES, outs):
+        for (q, kind, want), out in zip(CASES, outs, strict=True):
             ok, why = judge(kind, want, out)
             rows.append({"run": run + 1, "question": q, "kind": kind, "pass": ok, "why": why, **out})
             if not ok:

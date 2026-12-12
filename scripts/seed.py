@@ -1,10 +1,10 @@
-"""Fill the local FHIR server with a fake clinic: 3 doctors, their schedules, 30-minute slots for the next
-14 days, ~20 fake patients and a few existing appointments. All data is made up.
+"""Fill the FHIR server with a fake clinic: 3 doctors, their schedules, 30-minute slots for the next three weeks,
+19 fake patients and a few existing appointments. All data is made up.
 
 Tricky cases on purpose:
 - two different patients named Maria Garcia with the same date of birth (needs a phone to tell apart)
 - Siobhan O'Neill (speech-to-text will misspell it)
-- Priya Shah has an appointment tomorrow-ish to reschedule
+- Priya Shah has an appointment on the next open day, to reschedule
 - Olivia Davis has one later today (inside the 24-hour cutoff: can't be changed by phone)
 - Dr. Mehta also works Saturday mornings; the others don't
 
@@ -14,14 +14,11 @@ Usage: uv run python scripts/seed.py [--reset]
 from __future__ import annotations
 
 import argparse
-import sys
 from datetime import date, datetime, time, timedelta
-from pathlib import Path
 
 import httpx
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from clinic_agent import config, timeutil  # noqa: E402
+from clinic_agent import config, timeutil
 
 TAG = {"system": "urn:clinic-voice-agent", "code": "demo-seed"}
 
@@ -125,12 +122,8 @@ def main() -> None:
     )
 
     if args.reset:
-        # Appointments the agent created carry our idempotency identifier: mark them cancelled. The seed below
-        # re-PUTs every slot and seeded appointment, which restores their original state.
-        # Patients registered on calls (and their Coverage) can't be deleted while appointments point at them:
-        # retire them instead (Patient.active = false, Coverage cancelled); lookups skip inactive patients.
-        # Only the ones not retired yet, following every page: after ~500 eval runs one page no longer held them all,
-        # and a booking from the previous run survived the reset (eval Fri 11 Dec).
+        # Retire what calls created (appointments cancelled, patients inactive, coverage cancelled): they can't be
+        # deleted while referenced. The seed below re-PUTs every slot and seeded appointment. Follows every page.
         retire = {
             "Appointment": ("status", "cancelled", {"status": "booked,pending,proposed"}),
             "Patient": ("active", False, {"active": "true"}),
@@ -257,7 +250,7 @@ def main() -> None:
             for m in (0, 30)
         ],
     ]
-    if today.weekday() < 5:  # later today, inside the cutoff (evals pin the clock to a weekday at 8 am)
+    if today.weekday() < 5:  # later today, inside the cutoff (evals pin the clock to a weekday at 9 am)
         booked.append(("appt-olivia", "p18", "alvarez", datetime.combine(today, time(16, 0), tz), "follow-up"))
     entries = []
     for aid, pid, doc, start, vtype in booked:
@@ -293,7 +286,7 @@ def main() -> None:
         )
     r = http.post("/", json=tx(entries))
     r.raise_for_status()
-    print("appointments:", len(booked), "| Priya's is", d1, "9:30 with Dr. Mehta")
+    print("appointments:", len(booked))
 
 
 if __name__ == "__main__":

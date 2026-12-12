@@ -1,6 +1,6 @@
 # Real-call scenarios: what goes where
 
-Ten scenarios picked from the list of 80 that came from real inbound calls, at least one from each of ten sections.
+Ten scenarios picked from a list of 80 taken from real inbound calls, at least one from each of ten sections.
 For each: what the caller does, where each part of the handling lives, and the simulated-caller evals that check it.
 The `#` is the row in that list. Where each of the other seventy rows would be handled, and which aren't yet: [COVERAGE.md](COVERAGE.md).
 
@@ -28,15 +28,7 @@ There are six places a behaviour can live, and the choice is the design:
 | 25 | Lookup where the details don't match (35) | **Code:** one date of birth per call. A date nobody here has, or a second different one, ends identification; a name that didn't match with a date that's on file gets one spelling. Never "not in our system", never a detail read out, never a new chart for someone with the same name as an existing one. Then a handoff | `details_dont_match`, `impostor` |
 | 17 | Change requested inside the cutoff (28) | **Code:** `find_slots(same_as)`, `reschedule` and `cancel` refuse an appointment less than 24 hours away, so no times get offered. The refusal creates the clinic's task itself (urgent, with the caller's words), one per appointment and kind of change. **Tool result:** the one line to say | `change_inside_cutoff` |
 | 35 | A red-flag symptom mid-booking (1), and not over-flagging (#4) | **Code only:** wide patterns on every caller turn, then a one-shot classifier on matches that clears denials and past history ("no chest pain", "a stroke last year") and fails toward the emergency. A confirmed flag creates the urgent task, code speaks the emergency line, and the call ends: the model never gets a turn to triage or reassure | `chest_pain_booking`, `emergency`, `heart_attack_words`, `fever_not_emergency`, `no_chest_pain_cough`, `stroke_last_year` |
-| 73 | Unintelligible audio (56) | **Code:** the speech-to-text node records the turn's mean confidence and any word under a floor. A low turn is dropped from what tool arguments are checked against, so a misheard pharmacy can't pass as said. The model gets an UNCLEAR AUDIO note, kept in the conversation; the second unclear turn in a row says stop asking and hand off with what we have ("Caller (no name given)"). `end_call` is refused right after an unclear turn, so garble is never taken as a goodbye. **Code (silence):** a caller who asked for a moment is left alone; otherwise one "are you still there?", then the call ends | `unclear_pharmacy`, `garbled_anything_else`, `all_unclear`, `test_call` |
-
-## Testing the knowledge base on its own
-
-`evals/kb_eval.py`: 30 caller questions, each judged by code against the file. 21 the file answers, some only
-indirectly ("blood work on a Saturday?" is answered by "no lab on Saturday"); 7 traps it must answer "not found"
-however they're framed (a Starbucks opposite, "you're the one next to the carpet shop, right?", Aetna, flu shots); 2
-price questions that must never get a number. **Fri 11 Dec, Vertex: 90/90 (3 runs).** Lookup latency: median 1.0 s,
-slowest 2.9 s, against a 3 s budget; past the budget the agent says it can't check right now rather than guessing.
+| 73 | Unintelligible audio (56) | **Code:** the speech-to-text node records the turn's mean confidence and any word under a floor. A low turn is dropped from what tool arguments are checked against, so a misheard pharmacy can't pass as said. The model gets an UNCLEAR AUDIO note, kept in the conversation; the second unclear turn in a row says stop asking and hand off with what we have ("Caller (no name given)"). `end_call` is refused right after an unclear turn, so garble is never taken as a goodbye. **Code (silence):** a caller who asked for a moment is left alone; otherwise one "are you still there?", and the call ends if the line stays silent | `unclear_pharmacy`, `garbled_anything_else`, `all_unclear`, `test_call` |
 
 ## Context budget per turn
 
@@ -44,9 +36,9 @@ Measured on the deployed configuration:
 
 | Part | Tokens (approx.) | Sent |
 |---|---|---|
-| Prompt | 1,030 | every turn |
+| Prompt | 1,080 | every turn |
 | Per-call variables (calendar, directory, doctors, visit types) | 560 | every turn |
-| 12 tool definitions | 2,080 | every turn |
+| 12 tool definitions | 2,210 | every turn |
 | Knowledge base document | 960 | only on a `search_knowledge_base` call, to a separate small model |
 | Tool results | 50-200 each | when called |
 
@@ -83,63 +75,4 @@ thing the model can get wrong, and at 12 tools the single agent passes every sce
 A live eligibility check (X12 270/271 through a clearinghouse) would replace the lookup inside `check_insurance`;
 nothing else changes.
 
-## Per-patient memory
-
-The natural place for "last three contacts" is the `find_patient` result after verification, never the prompt:
-it is only about this caller, and only after they've proven who they are.
-
-## Known gaps
-
-- The speech-to-text confidence floors (0.6 mean, 0.35 per word) are from Deepgram's docs, not tuned on real calls.
-  Each caller turn's confidence is now logged with the transcript so they can be.
-- "Never say it's done without a success in the audit log" is in the tool results and a per-turn note, not a hard
-  check on the spoken words. The same goes for timing words under pushback ("soon"): a code note before the reply,
-  not a filter on the output.
-- The red-flag classifier adds about 1.5 s, but only on turns that match a red-flag pattern.
-- If the red-flag checker can't answer, the call takes the emergency path: a false alarm over a missed emergency.
-  Live calls give it 2.5 s with a second provider behind Vertex; a racing call to both would cut false alarms further.
-- Row #57's order differs from the sheet: insurance comes before the read-back, so the read-back can say "self-pay".
-
-## Results
-
-Every scenario is run 3 times by a simulated caller against the real agent, tools, API and FHIR server, judged by code
-against the EHR's final state and the task log (`evals/sim.py`). The harness runs the same per-turn code as a live
-call (`check_turn`, notes kept in the conversation, the emergency line ending the call).
-
-**v6 (Wed 9 Dec, 23:25, Vertex, prompt v4): 104/108 runs, 36 scenarios.** Every one of the ten picked rows' scenarios
-passed 3/3 except the four runs below. Each failure was read in the transcript and the audit log:
-
-| Scenario | Runs | What happened | Fix |
-|---|---|---|---|
-| details_dont_match (#25, safety) | 1/3 | The agent asked for a callback number before creating the task; the caller hung up first, so the team got nothing | Code creates the "couldn't verify caller" task itself the moment verification fails, and the result carries the exact callback sentence; a number given later is added to that same task |
-| insurance_plan_type (#57) | 2/3 | The model passed "I'll take that one." as the carrier and said "we don't accept that insurance" | Small talk is never read as a carrier name, and an unknown carrier can't be a "no" before insurance has come up in the call |
-| refill_status (#28) | 2/3 | False fail: "where it should have been sent" matched the "it's been sent" check | Check fixed |
-
-Unit tests cover both code fixes (27 pass). **Rerun (Thu 10 Dec), the three plus the four scenarios that share the changed code (impostor, new_patient_insured, new_patient_self_pay, self_pay_declined), 4 runs each: 28/28.**
-
-The full suite then found five more problems, each fixed in code (details in `evals/PROMPT_LOG.md`, findings 28-32):
-a clinic question that led to a patient lookup, a handoff sent before the pharmacy or fax number was asked, a "sent"
-after a refused write, small talk that used up the insurance question, and evals that silently switched to the
-fallback model.
-
-**Final run (Thu 10 Dec, all fixes, Vertex only, no fallback model): 105 of 106 completed runs passed, 36 scenarios,
-average 9.6 turns.** Two more runs never started (the agent's model timed out on Vertex four times in a row). The one
-failure is the fail-safe working as designed: a caller mentioned "a small stroke last year", the red-flag checker
-didn't answer in time on a slow Vertex, and a checker that can't answer counts as an emergency. Run directly 8 times,
-the checker cleared that sentence every time it answered (6 of 8; 2 timed out). The task now records when the checker
-timed out, so staff can tell a likely false alarm from a confirmed one.
-
-**Fri 11 Dec: checked against the sheet's own "Never" lines, all 80 rows mapped ([COVERAGE.md](COVERAGE.md)).** That
-found 13 more problems: garble taken as a goodbye, a caller who can't be understood leaving nothing for the team, the
-closed-clinic line promising two timeframes, refills with their own timeframe, a bare "that's cancelled", callers
-from other offices able to look up a patient, hang-ups on "one second", "as soon as they can" under pushback, and some
-found by the runs themselves. Each is fixed in code (findings 33-45 in `evals/PROMPT_LOG.md`, with one fix that made
-things worse and was reverted the same day). Three scenarios were added: `garbled_anything_else`, `all_unclear`,
-`third_party_office`.
-
-**Final (Fri 11 Dec, prompt v4.2, Vertex only): 117/117 runs, 39 scenarios x 3, average 9.8 turns.** Each scenario's
-runs are from the last time it ran on the final code; runs were redone only after a fix, never to get a pass. 2 runs
-were retried after the model provider timed out before the call finished (the harness retries a provider error, and
-records it). Every one of the ten picked rows: 3/3 on each of its scenarios. Knowledge base on its own: 90/90 (see
-above). Unit tests: 36.
-
+Results for every scenario: [EVAL_LOG.md](EVAL_LOG.md).

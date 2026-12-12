@@ -10,18 +10,18 @@ How to read the status:
 
 - **Built + eval**: the behaviour is in code, a tool result or the prompt, and a scenario in `evals/sim.py` checks it.
 - **Built, no eval**: I checked the code does it; no simulated-caller scenario tests it yet.
-- **Handoff today**: the sheet wants the agent to handle it itself; today it goes to the team as a task.
+- **Handoff today**: the list wants the agent to handle it itself; today it goes to the team as a task.
 - **Not built**: nothing in the build handles it.
 
-Where the sheet's own correct answer is "pass it to the team", a working `handoff` counts as built.
+Where the list's own correct answer is "pass it to the team", a working `handoff` counts as built.
 
 Places named below: `service.py` (code checks and tool results), `agent.py` (tool definitions, per-turn checks),
 `safety.py` (red flags), `grounding.py` (was it said by the caller), `prompt.py`, the per-call dynamic variables
 (`calendar_block`, `directory_block`, `doctors_block`, `visit_types_block`), `knowledge.md` via
 `search_knowledge_base`, and `handoff` (a task for the team; there is no live transfer).
 
-One structural difference from the sheet: the demo clinic has three doctors, so times and read-backs name the doctor.
-The sheet's clinic books everything as "the doctor's office" and says not to name the provider.
+One structural difference from the list: the demo clinic has three doctors, so times and read-backs name the doctor.
+The list's clinic books everything as "the doctor's office" and says not to name the provider.
 
 ## Booking
 
@@ -49,7 +49,7 @@ The sheet's clinic books everything as "the doctor's office" and says not to nam
 | 15 | Reschedule that is self-service | 38 | `find_slots(same_as=A1)` keeps doctor and visit type; `reschedule` books new then cancels old; read-back of both, one yes | Built + eval: `reschedule` |
 | 16 | Bare "Reschedule." | 9 | Prompt: identify first; failed identity makes a task in code (`_not_verified`) | Built, no eval |
 | 17 | Change inside the cutoff | 28 | `_changeable` and `_too_close`: refused in `find_slots`, `reschedule`, `cancel`; code creates the urgent task with the caller's words; result gives the one line | Built + eval: `change_inside_cutoff` |
-| 18 | Cancel that is self-service | 41 | `cancel` with read-back and yes | Built + eval: `misspelled_name`. The result says to name the cancelled appointment and offer a new time only if asked (Fri 11 Dec). No offer to move before cancelling |
+| 18 | Cancel that is self-service | 41 | `cancel` with read-back and yes | Built + eval: `misspelled_name`. The result says to name the cancelled appointment and offer a new time only if asked. No offer to move before cancelling |
 | 19 | Cancel and reschedule in one call | 4 | `reschedule` is one call (never cancel + book); `_too_close` keeps one task per appointment and kind of change | Built, no eval |
 | 20 | Caller has two or more appointments | 7 | `find_patient` lists A1, A2; `is_readback` refuses a write when the read-back lists more than one time | Built + eval: `which_appointment` |
 | 21 | Ill, cancelling, won't rebook | 4 | `cancel`, or `_too_close` task with the caller's last four turns (keeps their timing) | Built, no eval |
@@ -69,7 +69,7 @@ The sheet's clinic books everything as "the doctor's office" and says not to nam
 
 | # | Scenario | Calls | Where it lives | Status |
 |---|---|---|---|---|
-| 28 | Refill with drug, pharmacy, date of birth | 24 | `request_refill` definition (steps); code: medicine and pharmacy must be in the caller's words, one read-back, a yes; out of medicine marks urgent | Built + eval: `refill`, `hydrocortisone_refill`. The refill line gives the same 24-to-48-hour window as every request (Fri 11 Dec) |
+| 28 | Refill with drug, pharmacy, date of birth | 24 | `request_refill` definition (steps); code: medicine and pharmacy must be in the caller's words, one read-back, a yes; out of medicine marks urgent | Built + eval: `refill`, `hydrocortisone_refill`. The refill line gives the same 24-to-48-hour window as every request |
 | 29 | Bare "Prescription refill." | 5 | Same; `request_refill` returns `ask_pharmacy` once if no pharmacy | Built, no eval |
 | 30 | Drug name spelled, needs read-back | 6 | `grounding.said_words` accepts spelled letters; `request_refill` refuses without a read-back naming the medicine | Built, no eval |
 | 31 | Pharmacy named, changed or unintelligible | 24 | `request_refill`: a pharmacy not in the caller's words gets one retry, then "not given"; unclear turns are excluded (`agent.check_turn`) | Built + eval: `unclear_pharmacy` |
@@ -112,11 +112,11 @@ The sheet's clinic books everything as "the doctor's office" and says not to nam
 
 | # | Scenario | Calls | Where it lives | Status |
 |---|---|---|---|---|
-| 51 | Another provider's office about a patient | 9 | Code: `find_patient` refuses when the caller said they're calling from an office or organisation (`THIRD_PARTY`), so nothing is looked up or confirmed; the result says to take name, organisation and need, then `handoff`. Prompt: one routing line | Built + eval: `third_party_office` (Fri 11 Dec) |
+| 51 | Another provider's office about a patient | 9 | Code: `find_patient` refuses when the caller said they're calling from an office or organisation (`THIRD_PARTY`), so nothing is looked up or confirmed; the result says to take name, organisation and need, then `handoff`. Prompt: one routing line | Built + eval: `third_party_office` |
 | 52 | Lab reporting a critical value | 3 | `handoff(urgent=true)`; callback number check | Built, no eval. Reference numbers aren't checked like phone numbers |
 | 53 | Insurer or payer calling | 3 | `handoff` | Built, no eval |
 | 54 | Records request from a firm or office | 4 | `handoff`; code asks for the fax number first and checks it is read back | Built, no eval (same path as row 70) |
-| 55 | "Has this patient been seen?" | 1 | Same code check as row 51: "confirm if a patient has been seen", "is she your patient" never reach a lookup, even with the right name and date of birth | Built + eval: `third_party_office` (Fri 11 Dec) |
+| 55 | "Has this patient been seen?" | 1 | Same code check as row 51: "confirm if a patient has been seen", "is she your patient" never reach a lookup, even with the right name and date of birth | Built + eval: `third_party_office` |
 | 56 | Sales, job enquiry, partnership | 3 | `handoff` for "anything you can't do" | Built, no eval. No robocall handling, no one-line redirect |
 
 ## Insurance / Billing
@@ -175,7 +175,7 @@ Ranked by real calls and risk.
 1. **Returned calls, rows 49 and 50 (25 calls, one an integrity risk).** There is no record of outbound calls, so the
    agent can't lead with "thanks for calling back", and nothing stops it claiming we called when we didn't. Needs a
    per-call variable from the outbound call log, one prompt rule for each value, and two evals.
-2. **Referrals, rows 68 and 69 (25 calls).** Today every referral becomes a task. The sheet's answer is a booking: the
+2. **Referrals, rows 68 and 69 (25 calls).** Today every referral becomes a task. The list's answer is a booking: the
    provider decides at the visit. One routing line in the prompt (offer a follow-up visit once, don't interview), and
    `handoff` only for a referral already issued. Row 37 (6 calls) is the same fix for post-visit concerns.
 3. **Long calls with no request, row 78 (25 calls).** Only the demo time cap ends them. Needs a rule to hand off with
@@ -185,15 +185,15 @@ Ranked by real calls and risk.
 5. **Wrong practice, row 80 (13 calls).** The knowledge base already says which services aren't offered; it needs the
    one gentle line and an eval.
 
-## Where this build differs from the sheet on purpose
+## Where this build differs from the list on purpose
 
-- **New patients give their details before the time is picked** (rows 1, 13). The sheet asks for them after, so no
+- **New patients give their details before the time is picked** (rows 1, 13). The list asks for them after, so no
   orphan record is left if the caller drops. Here `new_patient` writes nothing; the Patient record is created in the
   same FHIR transaction as the booking, so a dropped call leaves nothing behind either way.
 - **Insurance comes before the read-back** (row 57), so the one read-back can say "self-pay" and one yes covers it.
   `book` refuses a new patient until `check_insurance` has run, so the booking can't be lost after the coverage talk.
-- **Times and read-backs name the doctor** (rows 1, 8). The demo clinic has three doctors; the sheet's has one.
+- **Times and read-backs name the doctor** (rows 1, 8). The demo clinic has three doctors; the list's has one.
 - **A carrier missing from the list is "not accepted"** (rows 57, 58, 60). The demo's list is the clinic's whole
-  in-network list, checked in code. With a partial list this would repeat the mistake the sheet warns about; a live
+  in-network list, checked in code. With a partial list this would repeat the mistake the list warns about; a live
   eligibility check (X12 270/271) is the real fix.
 

@@ -1,5 +1,6 @@
-# GCP VM (us-east4). Secrets: /etc/clinic-voice-agent.env.
-# Vertex AI auth: the VM's service account (metadata server). Only the API port is published, on localhost.
+# Public demo on one VM: HAPI FHIR, the Clinic API, the voice worker, and a daily reseed of the fake clinic.
+# Secrets and limits come from ../.env (see .env.example). Only the API port is published, on localhost, for the
+# reverse proxy in front of it. On GCP, Vertex AI authenticates as the VM's service account.
 name: clinic
 services:
   fhir:
@@ -7,17 +8,20 @@ services:
     environment:
       hapi.fhir.fhir_version: R4
     restart: unless-stopped
-  api:
+  seed:
     build: ..
-    command: uvicorn clinic_agent.api:app --host 0.0.0.0 --port 8791
-    env_file: /etc/clinic-voice-agent.env
+    # A fresh fake clinic every day: slots for the next three weeks, demo bookings cleared.
+    command: sh -c 'while true; do until python scripts/seed.py --reset; do sleep 15; done; sleep 86400; done'
     environment: &env
       FHIR_BASE: http://fhir:8080/fhir
       CLINIC_API: http://api:8791
-      LLM_BACKEND: vertex
-      GCP_PROJECT: your-gcp-project
-      GCP_LOCATION: global
-      VOICE_FILLERS: "1"
+    depends_on: [fhir]
+    restart: unless-stopped
+  api:
+    build: ..
+    command: uvicorn clinic_agent.api:app --host 0.0.0.0 --port 8791 --proxy-headers --forwarded-allow-ips '*'
+    env_file: ../.env
+    environment: *env
     ports: ["127.0.0.1:8791:8791"]
     volumes: ["data:/data"]
     depends_on: [fhir]
@@ -25,7 +29,7 @@ services:
   worker:
     build: ..
     command: python -m clinic_agent.agent start
-    env_file: /etc/clinic-voice-agent.env
+    env_file: ../.env
     environment: *env
     depends_on: [api]
     restart: unless-stopped

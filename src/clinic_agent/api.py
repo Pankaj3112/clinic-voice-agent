@@ -288,6 +288,7 @@ async def healthz() -> dict:
 
 _sessions_by_ip: dict[str, deque] = defaultdict(deque)
 _sessions_today: deque = deque()
+START_GRACE_SECONDS = 90  # the join token lasts 60 s, so a call that hasn't started by now never will
 _rooms: dict[str, float] = {}  # sessions handed out: room -> time, until the call ends or could no longer be running
 
 
@@ -300,7 +301,9 @@ def _admit(ip: str) -> float:
     if len(_sessions_by_ip[ip]) >= config.CALLS_PER_IP_PER_HOUR or len(_sessions_today) >= config.CALLS_PER_DAY:
         raise HTTPException(429, "The demo's call limit is reached for now. Please try again later.")
     for room, at in list(_rooms.items()):
-        if at < now - config.MAX_CALL_SECONDS - 60 or (store.call(room) or {}).get("ended_at"):
+        call = store.call(room)
+        never_started = call is None and at < now - START_GRACE_SECONDS
+        if never_started or at < now - config.MAX_CALL_SECONDS - 60 or (call or {}).get("ended_at"):
             del _rooms[room]
     if len(_rooms) >= config.MAX_CONCURRENT_CALLS:  # counted when the session is handed out, not when the call starts
         raise HTTPException(429, "Nora is on other calls right now. Please try again in a few minutes.")

@@ -10,8 +10,8 @@ services:
     restart: unless-stopped
   seed:
     build: ..
-    # A fresh fake clinic every day: slots for the next three weeks, demo bookings cleared.
-    command: sh -c 'while true; do until python scripts/seed.py --reset; do sleep 15; done; sleep 86400; done'
+    # A fresh fake clinic every day: slots for the next three weeks, demo bookings cleared, plus the demo caller.
+    command: sh -c 'while true; do until python scripts/seed.py --reset --demo-caller; do sleep 15; done; sleep 86400; done'
     environment: &env
       FHIR_BASE: http://fhir:8080/fhir
       CLINIC_API: http://api:8791

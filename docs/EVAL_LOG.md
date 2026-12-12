@@ -108,4 +108,4 @@ Gemini Flash-Lite, so fewer chained calls is where the next gain is.
 
 `evals/kb_eval.py`: 30 caller questions judged by code against `knowledge.md`. 21 the file answers (some only
 indirectly: "blood work on a Saturday?" is answered by "no lab on Saturday"), 7 traps that must be "not found" however
-they're framed, and 2 price questions that must never get a number. 90/90 over 3 runs; median lookup 1.0 s.
+they're framed, and 2 price questions that must never get a number. 90/90 over 3 runs (Fri 11 Dec); on the final build 89/90, the miss a provider timeout. Median lookup 1.0 s.

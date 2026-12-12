@@ -115,7 +115,7 @@ PLAN_WORDS = (
 # Of those, the words that make an answer about insurance (a plan type, "not sure", "through work"). An answer with
 # none of them ("I'll take that one.") isn't one, and doesn't use up the one ask for the company name.
 PLAN_TYPE_WORDS = ("hmo ppo epo pos hdhp plan insurance employer work card health sure know").split()
-# Ablation switches for the evals: turn a code check off to measure what it buys (docs/EVAL_LOG.md, v1-v3).
+# Ablation switches for the evals: turn a code check off to measure what it buys (docs/EVAL_LOG.md).
 READBACK_CHECK = os.environ.get("READBACK_CHECK", "1") == "1"
 GROUNDING_CHECK = os.environ.get("GROUNDING_CHECK", "1") == "1"
 # A caller turn whose speech-to-text confidence (mean word confidence) is below this is treated as unclear.

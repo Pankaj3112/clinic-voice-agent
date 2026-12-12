@@ -46,7 +46,6 @@ def test_insurance_is_a_lookup_in_code():
     assert check("Christus Health")["status"] == "not_accepted"
 
 
-# ---- review fixes (Wed 9 Dec) ---------------------------------------------------------------------------------
 def test_phone_numbers_cut_at_spoken_groups():
     assert grounding.phone_numbers("It's 617 555 0199. One more thing") == ["6175550199"]
     assert grounding.phone_numbers("617 555 0199, 08/08/1988") == ["6175550199"]
@@ -136,7 +135,6 @@ def test_number_must_be_read_back_before_the_task(tmp_path):
     assert asyncio.run(desk.handoff("c", "records", "Fax to 617 555 0199 today", ctx=ctx))["status"] == "queued"
 
 
-# ---- v6 eval fixes (Thu 10 Dec) ------------------------------------------------------------------------------
 def test_unverified_caller_gets_a_task_from_code(tmp_path, monkeypatch):
     desk, store = _desk(tmp_path)
     monkeypatch.setattr(timeutil, "now", lambda: datetime(2026, 12, 14, 10, 0, tzinfo=TZ))

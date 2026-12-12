@@ -18,7 +18,6 @@ def test_dates_said_in_many_ways():
     assert said_date("born twelve april nineteen eighty five", date(1985, 4, 12))
     assert said_date("December 1st, 1950", date(1950, 12, 1))
     assert said_date("twenty first of July nineteen ninety", date(1990, 7, 21))
-    # Eval v3, Fri 4 Dec: this was wrongly refused 4 times
     assert said_date("Sure, my date of birth is September thirtieth, nineteen ninety-five.", date(1995, 9, 30))
     assert said_date("july twenty first nineteen ninety", date(1990, 7, 21))
     assert said_date("born on the twentieth of march nineteen ninety three", date(1993, 3, 20))

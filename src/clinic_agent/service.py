@@ -1283,7 +1283,7 @@ class ClinicService:
             and not grounding.numbers_given(turns)
             and not grounding.phone_numbers(summary + " " + (callback_number or ""))
         ):
-            # v11: the model filed an office's request at once; the number came after and never reached the task.
+            # Otherwise the request is filed at once and a number given later never reaches the task.
             need = ("callback", "for the best number for the team to call them back on")
         # Not when the line was unclear twice running: the team asks on the callback.
         if need and (ctx or {}).get("unclear_streak", 0) < 2 and not self.store.state(call_id, f"asked_{need[0]}"):
@@ -1412,7 +1412,7 @@ class ClinicService:
             # Never a guess: a pharmacy we can't match to the caller's words is recorded as not given.
             pharmacy = None
         if pharmacy and turns:
-            # "Never mind the pharmacy, they have it on file" after naming one: the named one is withdrawn (v11).
+            # "Never mind the pharmacy, they have it on file" after naming one withdraws the named one.
             on_file = [i for i, t in enumerate(turns) if PHARMACY_ON_FILE.search(t.lower())]
             named = [i for i, t in enumerate(turns) if grounding.said_words([t], pharmacy)]
             if on_file and (not named or on_file[-1] > named[-1]):

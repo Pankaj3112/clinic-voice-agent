@@ -242,7 +242,7 @@ class ReceptionistAgent(Agent):
                 "or passed on."
             )
         if self._lookup_closed:
-            # v10: after "I'm not finding it" the model said the same line, word for word, to every new birthday.
+            # Without this, the model repeated "I'm not finding it" word for word to every new birthday.
             out.notes.append(
                 "LOOKUP CLOSED: the caller has heard that you couldn't find it and that the team will call back. "
                 "Don't say either again. If they offer another date of birth or ask you to look up their name, say "
@@ -251,13 +251,13 @@ class ReceptionistAgent(Agent):
                 "anything else."
             )
         if not self._handed and PUSHBACK.search(text.lower()):
-            # v11: pushed before anything was filed, the model said "they'll call you back as soon as they can".
+            # Pushed before anything is filed, the model tends to promise "as soon as they can".
             out.notes.append(
                 'The caller is pushing for a quick answer. Don\'t give or hint at any time: no "soon", "as soon '
                 'as", "shortly", "right away" or "today". The only timeframe is the one handoff gives you.'
             )
         if self._handed and PUSHBACK.search(text.lower()):
-            # Row #46: pushed on timing, the model improvised "they'll be in touch as soon as they can" (1 in 3, v9b).
+            # Pushed on timing after a handoff, the model improvised "they'll be in touch as soon as they can".
             out.notes.append(
                 "The caller is pushing on timing. The team already has the request: say so in one short "
                 "sentence. If they gave a new deadline or reason, call handoff with update=true and "

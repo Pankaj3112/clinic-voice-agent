@@ -18,7 +18,8 @@ depend on when the suite runs.
 | v6 | Outside review; code speaks the emergency line; red-flag classifier; phone parsing; prompt v4 (routing only) | 104/108, then fixes |
 | v8 | Vertex-only evals with longer classifier budgets; NOT DONE note after a refused write | 105 of 106 completed |
 | v9 | Checked against every "Never" line of the scenario list; 3 new scenarios; prompt v4.2 | 117/117 (39 scenarios × 3) |
-| v10 | Code review fixes: API access, silence timer, stricter read-back, insurance lookalikes, name matching | see below |
+| v10 | Two code reviews' fixes: API access, silence timer, stricter read-back, insurance lookalikes, name matching | 116/117 (39 × 3). The fail: a third-party caller's number never reached the task |
+| v11 | Identity tools ask for what's missing; checks on what the agent says (the "Never" lines); callback number before a third-party handoff | 112/117, then fixes: affected scenarios 15/15 and 36/36 |
 
 ## Findings worth keeping
 
@@ -73,6 +74,35 @@ depend on when the suite runs.
 13. **Callers from another office could look up a patient.** A third party can know a patient's name and date of
     birth. `find_patient` refuses when the caller says they're calling from an office or asks whether someone is a
     patient; the result says to take their details and hand off.
+
+14. **The tool definition made the model invent a date of birth.** With `name` and `date_of_birth` required, the
+    model called `find_patient` as soon as the caller said what they wanted, and filled in a birthday. Grounding caught
+    every one, at the cost of an extra model round trip. Same 12 scenarios × 3, identity calls refused as `not_said`:
+
+    | Version | Refused |
+    |---|---|
+    | Required fields, plain descriptions | 78% |
+    | Required + "never guess, don't call without it" in the description | 91% |
+    | Required + a per-turn code note ("no date of birth yet, ask first") | 24% |
+    | Fields optional; the tool returns the one detail to ask for next | 3% |
+
+    The fields are required to verify, not to call: the tool is a form that says what's missing. Code then says the
+    question itself ("Thanks, and what's your date of birth?") with no second model call, which took those turns from
+    3-5 s to about 1.7 s on live calls. Grounding stays as the backstop.
+15. **Checks on outcomes passed bad transcripts.** The suite judged the EHR and the task log, so runs where the agent
+    said the 24-48 hour line four times, "as soon as they can", or "I've passed it on" before anything was filed still
+    passed. Every run is now also checked for those three. After a failed lookup the agent repeated "I'm not finding
+    it" word for word to each new birthday (it had been told to say exactly that); a per-turn note now stops it.
+16. **A prompt rule didn't make the agent ask for a callback number.** Told to take an office caller's number before
+    the handoff, it still filed the request first (0/3), and the number given at the end never reached the task. The
+    handoff tool now asks for it, once, like a missing fax number (3/3).
+
+## Live latency (Sat 12 Dec, VM in us-east4, 17 turns over 4 scripted calls)
+
+From the caller stopping to Nora starting her answer, measured on the server: no tool 1.2-1.7 s; one tool or a
+code-spoken question 1.5-3.3 s; two tools chained (verify, then the next step) 3.6-5.5 s. p50 2.6 s, p95 about
+5.5 s. A short holding line ("One moment") plays while a tool runs. Each extra model call costs about 1-1.5 s on
+Gemini Flash-Lite, so fewer chained calls is where the next gain is.
 
 ## Knowledge base
 

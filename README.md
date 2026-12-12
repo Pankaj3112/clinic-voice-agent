@@ -93,8 +93,11 @@ uv run python evals/kb_eval.py                         # the knowledge base alon
 
 ## Results
 
-39 simulated-caller scenarios × 3 runs, judged by code against the EHR's final state and the task log, plus 30
-knowledge-base questions × 3. See [docs/EVAL_LOG.md](docs/EVAL_LOG.md).
+39 simulated-caller scenarios × 3 runs, judged by code against the EHR's final state, the task log and what the agent
+said, plus 30 knowledge-base questions × 3. Latest: 116/117 on the review fixes (v10), then the identity and
+transcript-check changes of v11 rerun on the affected scenarios (36/36, 15/15); knowledge base 89/90 (one provider
+timeout). Live calls: p50 2.6 s from the caller stopping to the answer starting, 1.2 s with no tool. See
+[docs/EVAL_LOG.md](docs/EVAL_LOG.md).
 
 ## Known gaps
 
@@ -106,6 +109,9 @@ knowledge-base questions × 3. See [docs/EVAL_LOG.md](docs/EVAL_LOG.md).
   real calls. Each turn's confidence is logged so they can be tuned.
 - "Never say it's done without a success" and "no time words under pushback" are notes to the model before its reply,
   not filters on what it says.
+- The simulated callers are text: no speech-to-text errors on names and dates, no noise, no barge-in. Unclear audio is
+  simulated with a low-confidence tag. Real audio needs test-line calls graded one by one.
+- Latency: turns that chain two tools take 3.6-5.5 s (each model call is about 1-1.5 s); a holding line covers it.
 - The red-flag classifier adds about 1.5 s, on matching turns only. If it can't answer, the call takes the emergency
   path: a false alarm over a missed emergency.
 - Returned calls, referrals, keypresses and wrong-practice calls aren't handled yet ([docs/COVERAGE.md](docs/COVERAGE.md)).

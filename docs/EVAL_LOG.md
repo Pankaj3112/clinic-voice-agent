@@ -19,7 +19,7 @@ depend on when the suite runs.
 | v8 | Vertex-only evals with longer classifier budgets; NOT DONE note after a refused write | 105 of 106 completed |
 | v9 | Checked against every "Never" line of the scenario list; 3 new scenarios; prompt v4.2 | 117/117 (39 scenarios × 3) |
 | v10 | Two code reviews' fixes: API access, silence timer, stricter read-back, insurance lookalikes, name matching | 116/117 (39 × 3). The fail: a third-party caller's number never reached the task |
-| v11 | Identity tools ask for what's missing; checks on what the agent says (the "Never" lines); callback number before a third-party handoff | 112/117, then fixes: affected scenarios 15/15 and 36/36 |
+| v11 | Identity tools ask for what's missing (code says the question); checks on what the agent says (the "Never" lines); callback number before a third-party handoff | 115/117 on the final build. Fails: "as soon as they can" under pushback before a handoff; a pharmacy the caller withdrew ("they have it on file") still recorded. Both fixed in code; those scenarios 24/24 |
 
 ## Findings worth keeping
 

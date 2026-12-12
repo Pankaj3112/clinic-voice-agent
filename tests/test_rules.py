@@ -321,7 +321,8 @@ def test_pushing_on_timing_after_a_handoff_gets_a_note():
     from clinic_agent.agent import ReceptionistAgent
 
     agent = ReceptionistAgent(clinic=None, context="")
-    assert not asyncio.run(agent.check_turn("That's too late, I need someone today.")).notes  # nothing handed over yet
+    early = asyncio.run(agent.check_turn("That's too late, I need someone today.")).notes  # nothing handed over yet
+    assert len(early) == 1 and "quick answer" in early[0]
     agent._handed = True
     notes = asyncio.run(agent.check_turn("That's too late, I need someone today. Why can't you transfer me?")).notes
     assert notes and "soon" in notes[0]
@@ -399,3 +400,17 @@ def test_a_caller_from_another_office_is_asked_for_a_callback_number_first(desk)
     said = {"caller_said": ["Hi, this is Liz calling from Bayside Surgery about a mutual patient."], "agent_said": []}
     r = asyncio.run(desk.handoff("c", "records request", "Liz from Bayside Surgery wants visit dates", ctx=said))
     assert r["status"] == "missing_details" and "call them back" in r["message"]
+
+
+def test_a_number_without_an_area_code_is_asked_for_even_if_it_is_in_the_summary(desk):
+    desk, _ = desk
+    said = {"caller_said": ["You can reach me at 555-0199."], "agent_said": []}
+    r = asyncio.run(desk.handoff("c", "medical question", "Grace asks about ibuprofen. Call 555-0199.", ctx=said))
+    assert r["status"] == "missing_details" and "area code" in r["message"]
+
+
+def test_a_pharmacy_withdrawn_as_on_file_is_not_recorded():
+    from clinic_agent.service import PHARMACY_ON_FILE
+
+    assert PHARMACY_ON_FILE.search("never mind the pharmacy, they have it on file.")
+    assert not PHARMACY_ON_FILE.search("the walgreens on beacon street")

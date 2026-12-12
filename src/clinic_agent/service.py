@@ -191,6 +191,10 @@ THIRD_PARTY = re.compile(
 )
 # Words that show the caller wants something about their own record (or a family member's): only then is there a
 # reason to identify them. Deliberately wide: a miss only costs one "how can I help?".
+PHARMACY_ON_FILE = re.compile(
+    r"never ?mind (the |about the )?pharmacy|(have|has|got) (it|that|my pharmacy|the pharmacy) on file"
+    r"|pharmacy (is )?on file|same pharmacy as (always|usual|last time)"
+)
 PATIENT_NEED = re.compile(
     r"appoint|book|schedul|cancel|resched|\bmove\b|refill|prescri|medic|pill|pharmac|result|\blabs?\b"
     r"|record|\bfax|form\b|letter|referr|\bbill|invoice|charge|insur|blood work|scan|x.?ray|doctor"
@@ -1293,7 +1297,7 @@ class ClinicService:
         # edited after the call.
         text = re.sub(r"\D", "", summary + " " + (callback_number or ""))
         given = grounding.numbers_given(turns)
-        local = [n for n in grounding.local_numbers(turns) if n not in text]
+        local = grounding.local_numbers(turns)  # in the summary or not, nobody can dial it without the area code
         if local and not self.store.state(call_id, "asked_area_code"):
             self.store.set_state(call_id, "asked_area_code", True)
             return {
@@ -1407,6 +1411,12 @@ class ClinicService:
                 }
             # Never a guess: a pharmacy we can't match to the caller's words is recorded as not given.
             pharmacy = None
+        if pharmacy and turns:
+            # "Never mind the pharmacy, they have it on file" after naming one: the named one is withdrawn (v11).
+            on_file = [i for i, t in enumerate(turns) if PHARMACY_ON_FILE.search(t.lower())]
+            named = [i for i, t in enumerate(turns) if grounding.said_words([t], pharmacy)]
+            if on_file and (not named or on_file[-1] > named[-1]):
+                pharmacy = None
         # Counts once the pharmacy was asked about, by this tool or by the agent.
         asked = any("pharmac" in t.lower() and "?" in t for t in (ctx or {}).get("agent_said", []))
         if not pharmacy and not asked and not self.store.state(call_id, "pharmacy_asked"):

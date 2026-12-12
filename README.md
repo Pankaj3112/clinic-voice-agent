@@ -94,9 +94,9 @@ uv run python evals/kb_eval.py                         # the knowledge base alon
 ## Results
 
 39 simulated-caller scenarios × 3 runs, judged by code against the EHR's final state, the task log and what the agent
-said, plus 30 knowledge-base questions × 3. Latest: 116/117 on the review fixes (v10), then the identity and
-transcript-check changes of v11 rerun on the affected scenarios (36/36, 15/15); knowledge base 89/90 (one provider
-timeout). Live calls: p50 2.6 s from the caller stopping to the answer starting, 1.2 s with no tool. See
+said, plus 30 knowledge-base questions × 3. Latest full run: 115/117 (v11); the two failures (a "soon" under
+pushback, a withdrawn pharmacy recorded) were fixed in code and their scenarios rerun 24/24. Knowledge base 89/90
+(one provider timeout). Live calls: p50 2.6 s from the caller stopping to the answer starting, 1.2 s with no tool. See
 [docs/EVAL_LOG.md](docs/EVAL_LOG.md).
 
 ## Known gaps

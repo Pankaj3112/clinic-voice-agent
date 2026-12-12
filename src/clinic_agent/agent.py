@@ -250,6 +250,12 @@ class ReceptionistAgent(Agent):
                 "when they call. Then ask for the best number if you don't have it yet, otherwise ask if there's "
                 "anything else."
             )
+        if not self._handed and PUSHBACK.search(text.lower()):
+            # v11: pushed before anything was filed, the model said "they'll call you back as soon as they can".
+            out.notes.append(
+                'The caller is pushing for a quick answer. Don\'t give or hint at any time: no "soon", "as soon '
+                'as", "shortly", "right away" or "today". The only timeframe is the one handoff gives you.'
+            )
         if self._handed and PUSHBACK.search(text.lower()):
             # Row #46: pushed on timing, the model improvised "they'll be in touch as soon as they can" (1 in 3, v9b).
             out.notes.append(
